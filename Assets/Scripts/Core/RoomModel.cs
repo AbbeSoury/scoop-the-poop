@@ -165,5 +165,28 @@ namespace ScoopThePoop.Core
             Vector3 d = p - eye; float len = d.Length();
             return len < reach && Raycast(eye, d / len, len - .02f) > len;
         }
+
+        /// <summary>
+        /// Part visible d'une crotte ou d'une croûte depuis la meilleure place du joueur, de 0 à 1.
+        /// Teste son sommet et huit points de son bord, à portée d'outil : 1 = rien ne la cache.
+        /// </summary>
+        public float Exposure(List<Vector3> eyes, Vector3 at, Vector3 normal, float radius, bool flat)
+        {
+            Vector3 side = Math.Abs(normal.Y) > .5f ? Vector3.UnitX : Vector3.UnitY, other = Vector3.Cross(normal, side);
+            float rim = flat ? .12f : .35f, top = flat ? .28f : 1.4f, best = 0;
+            foreach (var e in eyes)
+            {
+                if (Vector3.Dot(e - at, normal) < .05f || (e - at).Length() > Balance.Reach - .1f) continue;
+                int seen = CanSee(e, at + normal * (radius * top), Balance.Reach) ? 1 : 0;
+                for (int i = 0; i < 8; i++)
+                {
+                    float a = i * MathF.PI / 4;
+                    if (CanSee(e, at + (side * MathF.Cos(a) + other * MathF.Sin(a)) * (radius * .85f) + normal * (radius * rim), Balance.Reach)) seen++;
+                }
+                best = Math.Max(best, seen / 9f);
+                if (seen == 9) break;
+            }
+            return best;
+        }
     }
 }

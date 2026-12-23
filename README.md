@@ -22,6 +22,7 @@ Pour créer une version à partager : menu **Scoop the Poop > Créer le jeu pour
 | Nettoyer | clic gauche maintenu |
 | Changer d'outil | 1, 2, 3 ou molette |
 | Montrer ce qui reste | F |
+| Passer le tutoriel | T |
 | Pause, réglage de la souris | Échap |
 
 La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la saleté. Un mauvais outil marche, à 20 % de sa vitesse. À 98 % de propreté, tire la chasse pour être payé.
@@ -34,6 +35,7 @@ La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la
 | Couleurs, textures, formes des crottes et des outils | `Assets/Scripts/Core/Look.cs` |
 | Pièce et mobilier | `Assets/Scripts/Core/RoomModel.cs` |
 | Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
+| Textes et étapes du tutoriel | `Assets/Scripts/Core/Tutorial.cs` |
 | Interface | `Assets/Scripts/Game/Hud.cs` |
 
 `Core` contient les règles et les formes, sans dépendre de Unity. `Game` les affiche et lit la souris et le clavier.

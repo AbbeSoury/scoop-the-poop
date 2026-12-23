@@ -14,7 +14,9 @@ namespace ScoopThePoop
         Font font;
         RectTransform root, game, panel, aim, targetBox;
         Text toilet, percent, timer, money, message, targetName, targetHint;
-        Image gauge, targetBar, aimDot;
+        RectTransform lesson;
+        Text lessonTitle, lessonText;
+        Image gauge, targetBar, aimDot, lessonBar;
         readonly Image[] slots = new Image[3];
         readonly Text[] slotNames = new Text[3];
         float messageUntil;
@@ -62,6 +64,13 @@ namespace ScoopThePoop
             targetHint = Label(targetBox, "", 23, TextAnchor.LowerCenter, Ink, 8, 8, 0, 4);
             var life = Box("Vie", targetBox, Dim, new Vector2(0, 1), Vector2.one, new Vector2(0, 0), new Vector2(0, 8));
             targetBar = Box("Reste", life, Hot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero).GetComponent<Image>();
+
+            lesson = Box("Consigne", game, Night, new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -236), new Vector2(460, -96));
+            Box("Liseré", lesson, Sun, Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(6, 0));
+            lessonTitle = Label(lesson, "", 24, TextAnchor.UpperLeft, Sun, 20, 10, 6);
+            lessonText = Label(lesson, "", 27, TextAnchor.UpperLeft, Ink, 20, 10, 34);
+            var done = Box("Avancement", lesson, Dim, Vector2.zero, new Vector2(1, 0), new Vector2(6, 0), new Vector2(0, 8));
+            lessonBar = Box("Fait", done, Sun, Vector2.zero, new Vector2(0, 1), Vector2.zero, Vector2.zero).GetComponent<Image>();
 
             message = Label(game, "", 48, TextAnchor.MiddleCenter, Sun, 0, 0, 0, 300);
             message.gameObject.AddComponent<Outline>().effectColor = Night;
@@ -157,6 +166,16 @@ namespace ScoopThePoop
             targetHint.color = h.InReach && need == tool ? Ink : Hot;
         }
 
+        public void ShowLesson(Tutorial t)
+        {
+            bool on = t.Current != Lesson.None;
+            lesson.gameObject.SetActive(on);
+            if (!on) return;
+            lessonTitle.text = (t.Count > 1 ? $"TUTORIEL {t.Number} / {t.Count}" : "NOUVEAU") + "   T pour passer";
+            lessonText.text = Tutorial.Text(t.Current);
+            lessonBar.rectTransform.anchorMax = new Vector2(t.Progress, 1);
+        }
+
         public void Say(string text, float seconds = 2.5f) { message.text = text; messageUntil = Time.time + seconds; }
 
         // ---------- panneaux ----------
@@ -169,15 +188,16 @@ namespace ScoopThePoop
             Button(Plate(b, canContinue ? 380 : 312, 56), "Quitter", 30, Dim, Ink, quit);
         }
 
-        public void Pause(float sensitivity, bool music, Action resume, Action<float> sense, Action toggleMusic, Action title)
+        public void Pause(float sensitivity, bool music, Action resume, Action<float> sense, Action toggleMusic, Action tutorial, Action title)
         {
-            var b = Open("PAUSE", 560, 420);
+            var b = Open("PAUSE", 560, 492);
             Button(Plate(b, 100, 60), "Reprendre", 36, Hot, Night, resume);
             Label(Row(b, 176, 52, 0, .6f), $"Souris : {sensitivity:0.0}", 30, TextAnchor.MiddleLeft, Ink);
             Button(Plate(b, 176, 52, .6f, .8f, 8), "-", 36, Dim, Ink, () => sense(-.2f));
             Button(Plate(b, 176, 52, .8f, 1, 8), "+", 36, Dim, Ink, () => sense(.2f));
             Button(Plate(b, 244, 56), music ? "Musique : oui" : "Musique : non", 30, Dim, Ink, toggleMusic);
-            Button(Plate(b, 316, 56), "Écran titre (toilette à refaire)", 30, Dim, Ink, title);
+            Button(Plate(b, 316, 56), "Revoir le tutoriel", 30, Dim, Ink, tutorial);
+            Button(Plate(b, 388, 56), "Écran titre (toilette à refaire)", 30, Dim, Ink, title);
         }
 
         public void Shop(Career c, string intro, Action<Tool> buy, Action next)

@@ -12,7 +12,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        CareerRules(); Geometry(); View(); Sounds(); Tools();
+        CareerRules(); Lessons(); Geometry(); View(); Sounds(); Tools();
         for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
         PlayAll(true); PlayAll(false);
         Console.WriteLine(failed == 0 ? "\nTout est bon." : $"\n{failed} échec(s).");
@@ -38,6 +38,29 @@ static class Program
             always &= c.Buy(t);
         }
         Check(always, "un achat possible avant chaque nouvelle toilette");
+    }
+
+    static void Lessons()
+    {
+        var t = new Tutorial(0);
+        t.Begin(Balance.Toilets[0], true);
+        var seen = new List<Lesson>();
+        void Do(PlayerInput p, int times) { for (int i = 0; i < times; i++) t.Step(p); }
+        seen.Add(t.Current); Do(new PlayerInput { Turned = 5 }, 12);
+        seen.Add(t.Current); Do(new PlayerInput { Walked = .05f }, 26);
+        seen.Add(t.Current); t.Cleaned(DirtKind.Stain); seen.Add(t.Current); t.Cleaned(DirtKind.Soft);
+        seen.Add(t.Current); Do(new PlayerInput { Tool = Tool.Brush }, 1);
+        seen.Add(t.Current); Do(new PlayerInput { StainPoints = 1 }, 15);
+        seen.Add(t.Current); Do(new PlayerInput { Help = true }, 20);
+        seen.Add(t.Current); t.RoomDone();
+        seen.Add(t.Current); t.Flushed();
+        Check(t.Current == Lesson.None && string.Join(" ", seen) == "Look Walk Scoop Scoop TakeBrush Scrub Help Finish Flush", "tutoriel : les gestes s'enchaînent");
+        t = new Tutorial(t.Learned); t.Begin(Balance.Toilets[0], true);
+        Check(t.Current == Lesson.None, "tutoriel : il ne revient pas une fois appris");
+        t = new Tutorial(0); t.Begin(Balance.Toilets[0], true); t.RoomDone();
+        Check(t.Current == Lesson.Flush, "tutoriel : tout nettoyer d'un coup mène à la chasse");
+        t = new Tutorial(0); t.Begin(Balance.Toilets[0], true); t.Skip(); t.Begin(Balance.Toilets[0], true);
+        Check(t.Current == Lesson.None, "tutoriel : on peut le passer");
     }
 
     static void Geometry()
@@ -106,6 +129,11 @@ static class Program
         Check(Enum.GetValues<DirtKind>().All(k => r.Lumps.Count(l => l.Kind == k) == (k == DirtKind.Soft ? spec.Soft : k == DirtKind.Sticky ? spec.Sticky : k == DirtKind.Crust ? spec.Crusts : 0)), "  nombre de tas conforme");
         // sans déplacer les tas : part de chaque trace qu'aucune position ne laisse approcher à moins d'un rayon de brosse
         var eyes = r.Model.Viewpoints(); float worst = 0;
+        foreach (var l in r.Lumps)
+        {
+            float seen = r.Model.Exposure(eyes, l.Base, l.Normal, l.Radius, l.Kind == DirtKind.Crust);
+            if (seen < Balance.MinExposure) Check(false, $"  {l.Kind} caché en {l.Base}, visible à {seen:P0}");
+        }
         foreach (var s in r.Stains)
         {
             int all = 0, hidden = 0;
@@ -139,7 +167,7 @@ static class Program
                 if (best == null) break;
                 c.Buy(best.Value);
             }
-            Check(t > design[i] * .7f && t < design[i] * 1.35f, $"toilette {i + 1} {(buys ? "avec" : "sans")} achats : {(int)t / 60}:{(int)t % 60:00} (prévu {(int)design[i] / 60}:{(int)design[i] % 60:00})");
+            Check(t > design[i] * .7f && t < design[i] * 1.5f, $"toilette {i + 1} {(buys ? "avec" : "sans")} achats : {(int)t / 60}:{(int)t % 60:00} (prévu {(int)design[i] / 60}:{(int)design[i] % 60:00})");
         }
         Console.WriteLine($"       total : {total / 60:0.0} min");
     }

@@ -164,6 +164,16 @@ namespace ScoopThePoop
             for (int i = n; i < marks.Count; i++) marks[i].gameObject.SetActive(false);
         }
 
+        /// <summary>Endroit où pointer la flèche du tutoriel : la saleté de ce type la plus proche.</summary>
+        public Vector3? Nearest(DirtKind kind, Vector3 from)
+        {
+            Vector3? best = null;
+            void Try(Vector3 p) { if (best == null || (p - from).sqrMagnitude < (best.Value - from).sqrMagnitude) best = p; }
+            if (kind == DirtKind.Stain) { foreach (var s in stains) if (!s.Data.Gone) Try(Dirtiest(s.Data)); }
+            else foreach (var l in lumps) if (!l.Data.Gone && l.Data.Kind == kind) Try(l.Data.Center.U() + Vector3.up * (l.Data.Radius + .06f));
+            return best;
+        }
+
         /// <summary>Milieu de ce qui reste d'une trace.</summary>
         static Vector3 Dirtiest(Stain s)
         {

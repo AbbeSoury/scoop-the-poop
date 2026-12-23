@@ -145,6 +145,7 @@ namespace ScoopThePoop.Core
         }
 
         public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r; } }
+        public float StainPointsLeft { get { float r = 0; foreach (var s in Stains) r += s.Left; return r; } }
         /// <summary>Part de la pièce déjà propre, de 0 à 1.</summary>
         public float Progress => 1 - Remaining / TotalPoints;
         public bool Highlight => Progress >= Balance.HighlightAt;
@@ -171,7 +172,7 @@ namespace ScoopThePoop.Core
                 // davantage de saleté près de la cuvette
                 float z = rng.Next() < .6f ? rng.Range(-.9f, 1.4f) : rng.Range(-2.8f, 1.4f);
                 var p = new Vector3(rng.Range(-1.8f, 1.8f), 0, z);
-                if (!Model.IsFree(p.X, p.Z, r + .03f) || Crowded(p, r, .03f) || !Reachable(Model, eyes, p + new Vector3(0, r, 0), Vector3.UnitY)) continue;
+                if (!Model.IsFree(p.X, p.Z, r + .03f) || Crowded(p, r, .03f) || Model.Exposure(eyes, p, Vector3.UnitY, r, false) < Balance.MinExposure) continue;
                 Lumps.Add(new Lump(kind, p, Vector3.UnitY, r, 6 + placed + (int)kind * 40));
                 placed++;
             }
@@ -193,8 +194,8 @@ namespace ScoopThePoop.Core
                 float r = rng.Range(.075f, .11f);
                 Vector3 p = s.Point(rng.Range(.2f, s.Width - .2f), rng.Range(.2f, s.Height - .15f));
                 if (Crowded(p, r, .08f) || !s.Vertical && !Model.IsFree(p.X, p.Z, r + .02f)) continue;
-                // posée au mur seulement si rien ne la recouvre : le décor ne doit pas être devant
-                if (Model.Raycast(p + s.Normal * .6f, -s.Normal, .55f) < .55f || !Reachable(Model, eyes, p + s.Normal * .05f, s.Normal)) continue;
+                // ni cachée par un meuble, ni prise dans un cadre de porte ou de miroir
+                if (Model.Exposure(eyes, p, s.Normal, r, true) < 1) continue;
                 Lumps.Add(new Lump(DirtKind.Crust, p, s.Normal, r, 200 + placed));
                 placed++;
             }

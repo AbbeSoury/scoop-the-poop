@@ -34,6 +34,9 @@ namespace ScoopThePoop.Core
         /// <summary>Vitesse de frottement (m/s) à partir de laquelle la brosse donne toute sa force.</summary>
         public const float FullScrubSpeed = .5f;
 
+        /// <summary>Part d'une crotte ou d'une croûte qui doit rester visible pour qu'on la pose là.</summary>
+        public const float MinExposure = .75f;
+
         public const float Reach = 2.4f;
         public const float WalkSpeed = 2.3f;
         public const float EyeHeight = 1.55f;
