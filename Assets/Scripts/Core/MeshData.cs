@@ -4,7 +4,7 @@ using System.Numerics;
 
 namespace ScoopThePoop.Core
 {
-    public enum Skin { Floor, Wall, Paint, Ceiling, Ceramic, Seat, Metal, Water, Glass, Paper, Yellow, Blue, Dark, Door, Glove, Bristle, Rust, Poster, Slippery, Soft, Sticky, Crust }
+    public enum Skin { Floor, Wall, Paint, Ceiling, Ceramic, Seat, Metal, Water, Glass, Paper, Yellow, Blue, Dark, Door, Glove, Bristle, Rust, Poster, Slippery, Soft, Sticky, Crust, Wood, Bottle, Partition, Cabin }
 
     /// <summary>
     /// Triangles à facettes, dans le repère de Unity (Y en haut, Z devant).

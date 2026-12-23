@@ -11,7 +11,9 @@ namespace ScoopThePoop
         sealed class LumpView { public Lump Data; public GameObject Go; public Mesh Mesh; public float Shake; }
         struct Bit { public Transform T; public Vector3 V; public float Life, Gravity; }
 
-        readonly Dictionary<Skin, Material> materials = new Dictionary<Skin, Material>();
+        readonly Dictionary<(Skin, RoomKind), Material> materials = new Dictionary<(Skin, RoomKind), Material>();
+        readonly List<GameObject> decor = new List<GameObject>();
+        RoomModel shownModel;
         readonly List<StainView> stains = new List<StainView>();
         readonly List<LumpView> lumps = new List<LumpView>();
         readonly List<Transform> marks = new List<Transform>();
@@ -21,18 +23,17 @@ namespace ScoopThePoop
         Shader solid, stainShader, flat;
         Mesh bitMesh, markMesh;
         Material bitClean, bitPoop, markMat;
-        Transform dirtRoot, hand;
+        Transform decorRoot, dirtRoot, hand;
         GameObject shown;
         CleaningRoom room;
 
-        public void Init(RoomModel model)
+        public void Init()
         {
             solid = Resources.Load<Shader>("Scoop/ScoopSolid");
             stainShader = Resources.Load<Shader>("Scoop/ScoopStain");
             flat = Resources.Load<Shader>("Scoop/ScoopFlat");
-            var decor = new GameObject("Décor").transform;
-            decor.SetParent(transform);
-            foreach (var m in model.Meshes) Add(m.Skin.ToString(), Convert.Build(m), MaterialFor(m.Skin), decor);
+            decorRoot = new GameObject("Décor").transform;
+            decorRoot.SetParent(transform);
             dirtRoot = new GameObject("Saleté").transform;
             dirtRoot.SetParent(transform);
             hand = new GameObject("Main").transform;
@@ -54,12 +55,13 @@ namespace ScoopThePoop
             return m;
         }
 
-        Material MaterialFor(Skin s)
+        Material MaterialFor(Skin s, RoomKind kind = RoomKind.Nook)
         {
-            if (materials.TryGetValue(s, out var m)) return m;
-            m = new Material(solid) { mainTexture = Convert.Build(Look.Texture(s)) };
+            if (!Look.Themed(s)) kind = RoomKind.Nook; // une seule version pour toutes les salles
+            if (materials.TryGetValue((s, kind), out var m)) return m;
+            m = new Material(solid) { mainTexture = Convert.Build(Look.Texture(s, kind)) };
             m.SetFloat("_CanGlow", s == Skin.Soft || s == Skin.Sticky || s == Skin.Crust ? 1 : 0);
-            return materials[s] = m;
+            return materials[(s, kind)] = m;
         }
 
         static GameObject Add(string name, Mesh mesh, Material mat, Transform parent)
@@ -82,6 +84,13 @@ namespace ScoopThePoop
             stains.Clear(); lumps.Clear();
             room = r;
             room.Cleaned += OnCleaned;
+            if (shownModel != r.Model)
+            {
+                foreach (var g in decor) { Destroy(g.GetComponent<MeshFilter>().sharedMesh); Destroy(g); }
+                decor.Clear();
+                foreach (var m in r.Model.Meshes) decor.Add(Add(m.Skin.ToString(), Convert.Build(m), MaterialFor(m.Skin, r.Model.Kind), decorRoot));
+                shownModel = r.Model;
+            }
             foreach (var d in r.Stains)
             {
                 var quad = new MeshData(Skin.Soft);
@@ -144,8 +153,8 @@ namespace ScoopThePoop
             hand.SetPositionAndRotation(p, Quaternion.LookRotation(dir));
         }
 
-        /// <summary>Flèches au-dessus de ce qui reste. extra : un repère en plus, pour la chasse d'eau.</summary>
-        public void ShowMarks(bool on, Vector3? extra)
+        /// <summary>Flèches au-dessus de ce qui reste. extra : repères en plus, pour la chasse d'eau ou le tutoriel.</summary>
+        public void ShowMarks(bool on, params Vector3[] extra)
         {
             int n = 0;
             float bob = Mathf.Sin(Time.time * 5) * .02f;
@@ -160,7 +169,7 @@ namespace ScoopThePoop
                 foreach (var l in lumps) if (!l.Data.Gone) Mark(l.Data.Center.U() + Vector3.up * (l.Data.Radius + .06f));
                 foreach (var s in stains) if (!s.Data.Gone) Mark(Dirtiest(s.Data));
             }
-            if (extra.HasValue) Mark(extra.Value);
+            foreach (var p in extra) Mark(p);
             for (int i = n; i < marks.Count; i++) marks[i].gameObject.SetActive(false);
         }
 

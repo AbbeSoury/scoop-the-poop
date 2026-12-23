@@ -10,11 +10,11 @@ namespace ScoopThePoop
         enum State { Title, Cleaning, Flush, Paying, Shop, Paused, End }
 
         const string SaveKey = "scoop.save", SenseKey = "scoop.mouse", LessonKey = "scoop.lessons";
-        static readonly Vector3 Start0 = new Vector3(.2f, 0, -1.3f);
 
         State state, before;
         Career career;
         RoomModel model;
+        Vector3[] flushMarks;
         CleaningRoom room;
         RetroScreen screen;
         RoomView view;
@@ -37,11 +37,10 @@ namespace ScoopThePoop
             career = Career.Load(PlayerPrefs.GetString(SaveKey, ""));
             sensitivity = PlayerPrefs.GetFloat(SenseKey, 2f);
             tutorial = new Tutorial(PlayerPrefs.GetInt(LessonKey, 0));
-            model = new RoomModel();
             screen = Child<RetroScreen>("Écran");
             sound = Child<Sound>("Sons");
             view = Child<RoomView>("Pièce");
-            view.Init(model);
+            view.Init();
             hud = Child<Hud>("Interface");
             hud.Init();
             hud.Clicked = () => sound.Play(Sfx.Click);
@@ -75,11 +74,14 @@ namespace ScoopThePoop
 
         void LoadToilet()
         {
+            model = RoomModel.For(career.Toilet);
+            screen.Light(model);
             room = new CleaningRoom(model, career.Toilet);
             room.Cleaned += (p, k) => { sound.Play(Sfx.Clean, .1f, .6f); tutorial.Cleaned(k); };
             view.Show(room);
-            feet = Start0;
-            look.Yaw = 0; look.Pitch = 14; look.Hand = default;
+            flushMarks = model.FlushButtons.ConvertAll(b => b.U() + Vector3.up * .06f).ToArray();
+            feet = model.Start.U();
+            look.Yaw = model.StartYaw; look.Pitch = 14; look.Hand = default;
             seconds = 0; highlighted = started = false; tool = Tool.Shovel;
             tutorial.Begin(Balance.Toilets[career.Toilet], career.Toilet == 0);
         }
@@ -95,15 +97,7 @@ namespace ScoopThePoop
         void StartToilet()
         {
             Set(State.Cleaning);
-            if (career.Toilet > 0) hud.Say(NewDirtMessage(career.Toilet), 3.5f);
-        }
-
-        static string NewDirtMessage(int i)
-        {
-            ToiletSpec now = Balance.Toilets[i], old = Balance.Toilets[i - 1];
-            if (now.Crusts > 0 && old.Crusts == 0) return "Des croûtes sèches ! Sors le grattoir";
-            if (now.Sticky > 0 && old.Sticky == 0) return "Des crottes collantes, bien plus tenaces";
-            return "Encore plus sale que la précédente";
+            if (career.Toilet > 0) hud.Say(model.Name + "\n" + model.Idea, 5);
         }
 
         void ShowShop(string intro)
@@ -139,7 +133,7 @@ namespace ScoopThePoop
             Set(State.Paying);
             tutorial.Flushed();
             sound.Play(Sfx.Flush);
-            view.Burst(RoomModel.FlushButton.U(), 30, true);
+            foreach (var b in model.FlushButtons) view.Burst(b.U(), 30, true);
             hud.Say("Pschhhhh !");
             yield return new WaitForSeconds(1.5f);
             float t = seconds;
@@ -172,7 +166,7 @@ namespace ScoopThePoop
                 if (state == State.Cleaning || state == State.Flush) { Pause(); return; }
                 if (state == State.Paused) { Set(before); return; }
             }
-            if (state == State.Title) { look.Yaw = Mathf.Sin(Time.time * .25f) * 16; look.Pitch = 14; PlaceCamera(); }
+            if (state == State.Title) { look.Yaw = model.StartYaw + Mathf.Sin(Time.time * .25f) * 16; look.Pitch = 14; PlaceCamera(); }
             bool playing = state == State.Cleaning || state == State.Flush;
             var did = new PlayerInput();
             if (playing && Input.GetKeyDown(KeyCode.T) && tutorial.Current != Lesson.None) { tutorial.Skip(); Save(); }
@@ -214,12 +208,14 @@ namespace ScoopThePoop
 
             bool marks = state == State.Cleaning && (help || highlighted);
             Shader.SetGlobalFloat("_ScoopGlow", marks ? .5f + .5f * Mathf.Sin(Time.time * 6) : 0);
-            Vector3? point = state == State.Flush ? RoomModel.FlushButton.U() + Vector3.up * .06f : (Vector3?)null;
-            if (state == State.Cleaning && !marks && tutorial.Target.HasValue) point = view.Nearest(tutorial.Target.Value, eye);
-            view.ShowMarks(marks, point);
+            Vector3[] points = System.Array.Empty<Vector3>();
+            if (state == State.Flush) points = flushMarks;
+            else if (state == State.Cleaning && !marks && tutorial.Target.HasValue && view.Nearest(tutorial.Target.Value, eye) is Vector3 near) points = new[] { near };
+            view.ShowMarks(marks, points);
             hud.ShowLesson(tutorial);
             view.ShowTool(tool, career.LevelOf(tool), eye, dir, hit.Hit ? hit.Distance : 2, working, state != State.Title);
             hud.Refresh(career, state == State.Cleaning || state == State.Paused ? room.Progress / Balance.DoneAt : 1, seconds, tool);
+            hud.Zones(room);
             hud.Target(state == State.Cleaning ? hit : new AimHit { Hit = hit.Hit, InReach = hit.InReach }, look.Hand.U(), tool);
         }
 
@@ -257,7 +253,7 @@ namespace ScoopThePoop
             if (x == 0 && z == 0) return;
             Vector3 move = Quaternion.Euler(0, look.Yaw, 0) * new Vector3(x, 0, z).normalized * (Balance.WalkSpeed * dt);
             Vector3 from = feet;
-            feet = model.Resolve((feet + move).N()).U();
+            feet = model.Walk(feet.N(), move.N()).U();
             walked += (feet - from).magnitude;
         }
 

@@ -12,7 +12,7 @@ static class Program
 
     static int Main(string[] args)
     {
-        CareerRules(); Lessons(); Geometry(); View(); Sounds(); Tools();
+        CareerRules(); Lessons(); foreach (var k in Enum.GetValues<RoomKind>()) Geometry(new RoomModel(k)); View(); Sounds(); Tools();
         for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
         PlayAll(true); PlayAll(false);
         Console.WriteLine(failed == 0 ? "\nTout est bon." : $"\n{failed} échec(s).");
@@ -63,9 +63,9 @@ static class Program
         Check(t.Current == Lesson.None, "tutoriel : on peut le passer");
     }
 
-    static void Geometry()
+    static void Geometry(RoomModel m)
     {
-        var m = new RoomModel();
+        Console.WriteLine($"-- {m.Name}");
         int bad = 0, tris = 0;
         foreach (var d in m.Meshes)
             for (int i = 0; i < d.Positions.Count; i += 3)
@@ -75,17 +75,32 @@ static class Program
                 if (Vector3.Dot(n, d.Normals[i]) <= 0 || float.IsNaN(n.X)) bad++;
             }
         Check(bad == 0, $"décor : {tris} triangles, tous du bon côté");
-        var c = new Vector3(0, 1.2f, -1);
-        Check(new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ }.All(d => m.Raycast(c, d, 9) < 5), "la pièce est fermée");
+        var c = m.Start + new Vector3(0, 1.2f, 0);
+        Check(new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ }.All(d => m.Raycast(c, d, 20) < 9), "la pièce est fermée");
+        bool placed = true;
         foreach (var s in m.Surfaces)
         {
-            var p = s.Point(s.Width / 2, s.Height / 2);
-            Check(Math.Abs(m.Raycast(new Vector3(0, 1.2f, -1), Vector3.Normalize(p - new Vector3(0, 1.2f, -1)), 9) - (p - new Vector3(0, 1.2f, -1)).Length()) < .15f
-                && Vector3.Dot(new Vector3(0, 1.2f, -1) - p, s.Normal) > 0 && (Vector3.Cross(s.Up, s.Right) - s.Normal).Length() < 1e-3f, $"surface {s.Normal} posée sur le décor");
+            // le décor passe bien juste derrière la surface, au moins quelque part, et elle regarde vers la pièce
+            bool any = false;
+            for (int i = 1; i < 8; i++) for (int k = 1; k < 8; k++)
+                { float t = m.Raycast(s.Point(s.Width * i / 8, s.Height * k / 8, .02f), -s.Normal, 1); any |= Math.Abs(t - .02f) < .004f; }
+            placed &= any && (Vector3.Cross(s.Up, s.Right) - s.Normal).Length() < 1e-3f;
         }
-        var rng = new Rng(4); bool stuck = false;
-        for (int i = 0; i < 20000; i++) { var p = m.Resolve(new Vector3(rng.Range(-3, 3), 0, rng.Range(-4, 3))); stuck |= !m.IsFree(p.X, p.Z, RoomModel.PlayerRadius - .002f); }
-        Check(!stuck, "le joueur ne reste jamais dans un meuble");
+        Check(placed, $"{m.Surfaces.Count} surfaces posées sur le décor");
+        var rng = new Rng(4); bool stuck = false; var at = m.Start; var dir = Vector3.UnitZ; float far = 0;
+        Check(m.IsFree(at.X, at.Z, RoomModel.PlayerRadius), "le départ est libre");
+        for (int i = 0; i < 60000; i++)
+        {
+            if (rng.Next() < .03f) { float a = rng.Next() * 6.28f; dir = new Vector3(MathF.Sin(a), 0, MathF.Cos(a)); }
+            at = m.Walk(at, dir * .1f);
+            stuck |= !m.IsFree(at.X, at.Z, RoomModel.PlayerRadius - .02f);
+            far = Math.Max(far, (at - m.Start).Length());
+        }
+        Check(!stuck, "marche au hasard : le joueur ne traverse aucun meuble");
+        // chaque chasse d'eau se laisse viser
+        var room = new CleaningRoom(m, 0);
+        foreach (var l in room.Lumps) l.Left = 0;
+        Check(m.FlushButtons.All(b => m.Viewpoints().Any(e => { var h = room.Aim(e, Vector3.Normalize(b - e), .1f); return h.Tank && h.InReach; })), $"{m.FlushButtons.Count} chasse(s) à portée");
     }
 
     static void View()
@@ -111,7 +126,7 @@ static class Program
         // une crotte molle prend 3 s à la pelle de départ, et cinq fois plus avec le mauvais outil
         float Time(Tool t, int level)
         {
-            var r = new CleaningRoom(new RoomModel(), 0); var l = r.Lumps[^1]; float s = 0;
+            var r = new CleaningRoom(RoomModel.For(0), 0); var l = r.Lumps[^1]; float s = 0;
             var h = new AimHit { Hit = true, InReach = true, Lump = l, Point = l.Center };
             while (!l.Gone) { r.Work(t, Balance.Tools[(int)t][level], h, .01f); s += .01f; }
             return s;
@@ -124,7 +139,7 @@ static class Program
     static void Dirt(int i)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        var r = new CleaningRoom(new RoomModel(), i); var spec = Balance.Toilets[i];
+        var r = new CleaningRoom(RoomModel.For(i), i); var spec = Balance.Toilets[i];
         Check(Math.Abs(r.TotalPoints - spec.TotalPoints) < 2, $"toilette {i + 1} : {r.TotalPoints:0} points prévus, {r.Stains.Count} traces, {r.Lumps.Count} tas et croûtes ({sw.ElapsedMilliseconds} ms)");
         Check(Enum.GetValues<DirtKind>().All(k => r.Lumps.Count(l => l.Kind == k) == (k == DirtKind.Soft ? spec.Soft : k == DirtKind.Sticky ? spec.Sticky : k == DirtKind.Crust ? spec.Crusts : 0)), "  nombre de tas conforme");
         // sans déplacer les tas : part de chaque trace qu'aucune position ne laisse approcher à moins d'un rayon de brosse
@@ -175,11 +190,11 @@ static class Program
     static float Play(int toilet, Career c)
     {
         const float Dt = 1 / 30f;
-        var room = new CleaningRoom(new RoomModel(), toilet);
-        var pos = new Vector3(.2f, Balance.EyeHeight, -1.3f);
+        var room = new CleaningRoom(RoomModel.For(toilet), toilet);
+        var pos = room.Model.Start + new Vector3(0, Balance.EyeHeight, 0);
         var eyes = room.Model.Viewpoints();
         float time = 0; int guard = 0;
-        while (!room.Done && guard++ < 3000)
+        while (!room.Done && guard++ < 600)
         {
             // cible la plus proche
             Lump lump = room.Lumps.Where(l => !l.Gone).OrderBy(l => (l.Center - pos).Length()).FirstOrDefault();
@@ -190,7 +205,7 @@ static class Program
             // place d'où on l'atteint
             bool Sees(Vector3 e) { var h = room.Aim(e, Vector3.Normalize(target - e), .02f); return h.InReach && (isLump ? h.Lump == lump : (h.Point - target).Length() < .06f || h.Lump != null); }
             var spots = eyes.Prepend(pos).Where(Sees).OrderBy(e => (e - pos).Length()).ToList();
-            if (spots.Count == 0 && !isLump)
+            if ((spots.Count == 0 || guard % 4 == 3) && !isLump)
             {
                 // ce coin est caché d'ici : on vise une autre case de la même trace
                 foreach (int k in Enumerable.Range(0, stain.Amount.Length).Where(k => stain.Amount[k] > 0 && k % 7 == guard % 7))
@@ -203,7 +218,7 @@ static class Program
             if (spots.Count == 0) { if (isLump) { lump.Left = 0; Check(false, $"  {lump.Kind} inaccessible en {lump.Base}"); } else { stain.Finish(); Check(false, "  trace inaccessible"); } continue; }
             time += (spots[0] - pos).Length() / Balance.WalkSpeed + .6f; // marcher, viser, changer d'outil
             pos = spots[0];
-            var point = target; float worked = 0; room.Release();
+            var point = target; float worked = 0, mark = room.Remaining, idle = 0; room.Release();
             while (worked < 12 && (isLump ? !lump.Gone : !stain.Gone) && !room.Done)
             {
                 if (!isLump)
@@ -219,8 +234,12 @@ static class Program
                 room.Work(tool, c.Current(tool), hit, Dt);
                 worked += Dt;
                 if (!hit.InReach) break;
+                idle += Dt;
+                if (mark - room.Remaining > 1) { mark = room.Remaining; idle = 0; }
+                if (idle > 1) break; // rien ne part : ce coin est caché d'ici, on en vise un autre
             }
             time += worked;
+            if (Environment.GetEnvironmentVariable("SCOOP_LOG") != null) Console.WriteLine($"{toilet + 1} {(isLump ? lump.Kind.ToString() : "trace")} {target:0.00} {worked:0.0} s, reste {(isLump ? lump.Left : stain.Left):0.0}");
         }
         Check(room.Done, $"  toilette {toilet + 1} terminée");
         return time;

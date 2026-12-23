@@ -148,13 +148,25 @@ namespace ScoopThePoop.Core
         public float StainPointsLeft { get { float r = 0; foreach (var s in Stains) r += s.Left; return r; } }
         /// <summary>Part de la pièce déjà propre, de 0 à 1.</summary>
         public float Progress => 1 - Remaining / TotalPoints;
+        /// <summary>Propreté d'une partie de la pièce, de 0 à 1.</summary>
+        public float CleanIn(Vector4 area)
+        {
+            float left = 0, total = 0;
+            void Add(Vector3 p, float l, float t) { if (p.X >= area.X && p.Z >= area.Y && p.X <= area.Z && p.Z <= area.W) { left += l; total += t; } }
+            foreach (var s in Stains) Add(s.Center, s.Left, s.Total);
+            foreach (var l in Lumps) Add(l.Base, l.Left, l.Total);
+            return total > 0 ? 1 - left / total : 1;
+        }
+
         public bool Highlight => Progress >= Balance.HighlightAt;
         public bool Done => Progress >= Balance.DoneAt;
 
         static bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
         {
+            // vu d'au moins trois places, sinon il faudrait chercher l'angle exact
+            int seen = 0;
             foreach (var e in eyes)
-                if (Vector3.Dot(e - p, normal) > .05f && m.CanSee(e, p, Balance.Reach - .1f)) return true;
+                if (Vector3.Dot(e - p, normal) > .05f && m.CanSee(e, p, Balance.Reach - .1f) && ++seen == 3) return true;
             return false;
         }
 
@@ -164,14 +176,15 @@ namespace ScoopThePoop.Core
         {
             int placed = 0;
             if (kind == DirtKind.Soft)
-                foreach (var p in RoomModel.Perches)
-                    if (placed < count) { Lumps.Add(new Lump(kind, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, 1 + placed)); placed++; }
+                foreach (var p in Model.Perches)
+                    if (placed < count && Model.Exposure(eyes, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, false) >= Balance.MinExposure) { Lumps.Add(new Lump(kind, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, 1 + placed)); placed++; }
             for (int tries = 0; placed < count && tries < 5000; tries++)
             {
                 float r = kind == DirtKind.Sticky ? rng.Range(.13f, .165f) : rng.Range(.085f, .14f);
                 // davantage de saleté près de la cuvette
-                float z = rng.Next() < .6f ? rng.Range(-.9f, 1.4f) : rng.Range(-2.8f, 1.4f);
-                var p = new Vector3(rng.Range(-1.8f, 1.8f), 0, z);
+                float edge = .2f, near = Model.Back - (Model.Back - Model.Front) * .5f;
+                float z = rng.Range(rng.Next() < .6f ? near : Model.Front + edge, Model.Back - edge);
+                var p = new Vector3(rng.Range(-Model.HalfWidth + edge, Model.HalfWidth - edge), 0, z);
                 if (!Model.IsFree(p.X, p.Z, r + .03f) || Crowded(p, r, .03f) || Model.Exposure(eyes, p, Vector3.UnitY, r, false) < Balance.MinExposure) continue;
                 Lumps.Add(new Lump(kind, p, Vector3.UnitY, r, 6 + placed + (int)kind * 40));
                 placed++;
@@ -205,24 +218,26 @@ namespace ScoopThePoop.Core
         {
             int count = Math.Max(6, (int)MathF.Round(points / 36f));
             float each = points / Balance.StainPointsPerSquareMeter / count, sum = 0;
-            for (int i = 0; i < count; i++)
+            // quelques traces de plus si une partie est tombée hors d'atteinte
+            float target = points / Balance.StainPointsPerSquareMeter;
+            for (int i = 0; i < count * 3 && sum < target * .95f; i++)
             {
                 Stain best = null; float bestGap = -9;
                 // on garde la place la plus dégagée parmi quelques essais
                 var s = PickSurface(rng);
                 var img = Look.Splat(1000 + i * 17 + points, s.Vertical);
                 int covered = 0; for (int c = 3; c < img.Rgba.Length; c += 4) if (img.Rgba[c] > 0) covered++;
-                float size = MathF.Sqrt(each * rng.Range(.75f, 1.3f) * Stain.Cells * Stain.Cells / covered), half = size * .4f;
+                float size = MathF.Sqrt(each * rng.Range(.75f, 1.3f) * Stain.Cells * Stain.Cells / covered), half = Math.Min(size * .4f, Math.Min(s.Width, s.Height) * .5f);
                 for (int k = 0; k < 14; k++)
                 {
-                    Vector3 p = s.Point(rng.Range(half, s.Width - half), rng.Range(half, s.Height - half), .006f + .0007f * i);
+                    Vector3 p = s.Point(rng.Range(half, s.Width - half), rng.Range(half, s.Height - half), .006f + .0007f * (i % 24));
                     float gap = 9;
                     foreach (var o in Stains) if (o.Normal == s.Normal) gap = Math.Min(gap, (o.Center - p).Length() / (o.Size + size));
                     if (gap > bestGap) { bestGap = gap; best = new Stain(img, p, s, size); }
                 }
                 Trim(best, s, eyes);
                 float cells = 0; foreach (float a in best.Amount) cells += a;
-                if (cells < 40) continue;
+                if (cells < 150) continue;
                 Stains.Add(best);
                 sum += cells * best.CellArea;
             }
@@ -241,11 +256,20 @@ namespace ScoopThePoop.Core
                     for (int y = by; y < by + B; y++) for (int x = bx; x < bx + B; x++) any |= st.Amount[y * Stain.Cells + x] > 0;
                     if (!any) continue;
                     Vector3 p = st.CellPoint(bx + B / 2f, by + B / 2f), d = p - s.Origin;
-                    float u = Vector3.Dot(d, s.Right), v = Vector3.Dot(d, s.Up), top = s.Vertical ? s.Height + .3f : s.Height;
-                    bool ok = u > .01f && v > .01f && u < s.Width - .01f && v < top - .01f && Reachable(Model, eyes, p + s.Normal * .03f, s.Normal);
+                    float u = Vector3.Dot(d, s.Right), v = Vector3.Dot(d, s.Up), top = s.Height + s.Headroom;
+                    bool ok = u > .01f && v > .01f && u < s.Width - .01f && v < top - .01f && Reachable(Model, eyes, s.Point(u, v, .008f), s.Normal);
                     if (ok) continue;
                     for (int y = by; y < by + B; y++) for (int x = bx; x < bx + B; x++) st.Amount[y * Stain.Cells + x] = 0;
                 }
+        }
+
+        /// <summary>Rien entre le joueur et la crotte : ni cloison, ni meuble. Une crotte au fond de la cuvette reste prenable.</summary>
+        bool Grabbable(Vector3 eye, Vector3 dir, float t, Lump l)
+        {
+            Vector3 top = l.Base + l.Normal * (l.Radius * (l.Kind == DirtKind.Crust ? .28f : 1.4f));
+            if (Model.CanSee(eye, top, 12f)) return true;
+            Vector3 from = eye + dir * t, d = top - from;
+            return Model.Raycast(eye, dir, t) > t && Model.Raycast(from, Vector3.Normalize(d), d.Length()) >= d.Length();
         }
 
         /// <summary>Ce que vise le joueur. radius sert à repérer une trace juste à côté du point visé.</summary>
@@ -260,7 +284,7 @@ namespace ScoopThePoop.Core
                 float along = Vector3.Dot(c, dir), off = c.LengthSquared() - along * along, r = l.HitRadius;
                 if (along <= 0 || off > r * r) continue;
                 float t = Math.Max(.05f, along - MathF.Sqrt(r * r - off));
-                if (t < best && t < wall + l.Radius * 2) { best = t; h.Lump = l; }
+                if (t < best && t < wall + l.Radius * 2 && Grabbable(eye, dir, t, l)) { best = t; h.Lump = l; }
             }
             if (h.Lump != null) h.Distance = best;
             else if (!float.IsInfinity(wall)) h.Distance = wall;
@@ -268,7 +292,7 @@ namespace ScoopThePoop.Core
             h.Hit = true;
             h.Point = eye + dir * h.Distance;
             h.InReach = h.Distance <= Balance.Reach;
-            h.Tank = h.Lump == null && RoomModel.IsTank(h.Point);
+            h.Tank = h.Lump == null && Model.IsTank(h.Point);
             if (h.Lump == null)
                 foreach (var s in Stains)
                 {

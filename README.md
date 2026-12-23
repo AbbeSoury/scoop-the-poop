@@ -1,6 +1,6 @@
 # Scoop the Poop
 
-Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : une pièce, cinq toilettes de plus en plus sales, quatre types de caca, trois outils à trois niveaux.
+Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : un tutoriel, cinq salles de plus en plus sales (petit coin, café, station-service, salle de sport, festival), quatre types de caca, trois outils à trois niveaux.
 
 ## Lancer le jeu
 
@@ -33,7 +33,7 @@ La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la
 |---|---|
 | Rythme, outils, prix, paies, contenu des toilettes | `Assets/Scripts/Core/Balance.cs` |
 | Couleurs, textures, formes des crottes et des outils | `Assets/Scripts/Core/Look.cs` |
-| Pièce et mobilier | `Assets/Scripts/Core/RoomModel.cs` |
+| Salles, mobilier et lumière | `Assets/Scripts/Core/RoomModel.cs` |
 | Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
 | Textes et étapes du tutoriel | `Assets/Scripts/Core/Tutorial.cs` |
 | Interface | `Assets/Scripts/Game/Hud.cs` |

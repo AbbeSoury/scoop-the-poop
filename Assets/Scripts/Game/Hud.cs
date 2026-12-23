@@ -19,6 +19,7 @@ namespace ScoopThePoop
         Image gauge, targetBar, aimDot, lessonBar;
         readonly Image[] slots = new Image[3];
         readonly Text[] slotNames = new Text[3];
+        Text zones;
         float messageUntil;
 
         public Action Clicked; // son de clic
@@ -64,6 +65,9 @@ namespace ScoopThePoop
             targetHint = Label(targetBox, "", 23, TextAnchor.LowerCenter, Ink, 8, 8, 0, 4);
             var life = Box("Vie", targetBox, Dim, new Vector2(0, 1), Vector2.one, new Vector2(0, 0), new Vector2(0, 8));
             targetBar = Box("Reste", life, Hot, Vector2.zero, Vector2.one, Vector2.zero, Vector2.zero).GetComponent<Image>();
+
+            zones = Label(game, "", 27, TextAnchor.UpperRight, Ink, 0, 24, 88);
+            zones.gameObject.AddComponent<Outline>().effectColor = Night;
 
             lesson = Box("Consigne", game, Night, new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -236), new Vector2(460, -96));
             Box("Liseré", lesson, Sun, Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(6, 0));
@@ -164,6 +168,18 @@ namespace ScoopThePoop
                 : need != tool ? $"Prends l'outil {(int)need + 1} : {Balance.ToolFamily(need).ToLowerInvariant()}"
                 : h.Kind == DirtKind.Stain ? "Maintiens le clic et frotte" : "Maintiens le clic";
             targetHint.color = h.InReach && need == tool ? Ink : Hot;
+        }
+
+        /// <summary>Propreté de chaque cabine, dans les salles qui en ont.</summary>
+        public void Zones(CleaningRoom r)
+        {
+            string t = "";
+            foreach (var (name, area) in r.Model.Zones)
+            {
+                int p = Mathf.FloorToInt(r.CleanIn(area) * 100);
+                t += p >= 100 ? $"{name} : propre\n" : $"{name} : {p} %\n";
+            }
+            if (zones.text != t) zones.text = t;
         }
 
         public void ShowLesson(Tutorial t)

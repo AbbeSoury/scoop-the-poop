@@ -9,8 +9,7 @@ namespace ScoopThePoop.Core
         public const int Ink = 0xF0E6C8, Night = 0x1D1733, Sun = 0xF0C02C, Hot = 0xF08838;
         public const int PoopDark = 0x2C1204, Poop = 0x7A3A0C, PoopLight = 0xC47A24;
         public const int FogColor = 0x2A2248, Sky = 0xC8CCF0, Ground = 0x6C5068, Lamp = 0xFFE0A0, Mark = 0xFFF04C, Clean = 0xF0E8A0;
-        public const float FogStart = 3.2f, FogEnd = 9f, AmbientPower = 2.3f, LampPower = 9f, LampRange = 7.5f, LampDecay = 1.3f, Exposure = 1.15f;
-        public static readonly Vector3 LampA = new Vector3(.2f, 2.3f, .15f), LampB = new Vector3(0f, 2.4f, -1.9f);
+        public const float LampDecay = 1.3f, Exposure = 1.15f;
 
         public static int Color(Skin s)
         {
@@ -33,14 +32,88 @@ namespace ScoopThePoop.Core
                 case Skin.Glove: return 0xF08838;
                 case Skin.Bristle: return 0xC4DC3C;
                 case Skin.Rust: return 0xA8603C;
+                case Skin.Wood: return 0xA06C3C;
+                case Skin.Bottle: return 0x2C7C48;
+                case Skin.Partition: return 0x8CA8C8;
+                case Skin.Cabin: return 0x3C78C0;
                 case Skin.Sticky: return 0x4C5410;
                 case Skin.Crust: return 0xC0A070;
                 default: return Poop;
             }
         }
 
-        public static PixelImage Texture(Skin s)
+        /// <summary>Vrai si cette matière change d'une salle à l'autre.</summary>
+        public static bool Themed(Skin s) => s == Skin.Floor || s == Skin.Wall || s == Skin.Paint || s == Skin.Ceiling || s == Skin.Seat;
+
+        static PixelImage Themed(Skin s, RoomKind room)
         {
+            int[] specks = { 0x000000, 0xFFFFFF, 0x402008 };
+            switch (room)
+            {
+                case RoomKind.Cafe:
+                    if (s == Skin.Floor) return Tiles(0xC8A078, 0x7C4838, 4, 21);
+                    if (s == Skin.Wall) return Tiles(0x3C8060, 0x347054, 6, 22);
+                    if (s == Skin.Paint) return Worn(0xD8C090, 23, 160, specks);
+                    if (s == Skin.Seat) return Worn(0x8C5430, 24, 120, specks);
+                    return Worn(0xB8A078, 25, 120, specks);
+                case RoomKind.Station:
+                    if (s == Skin.Floor) return Tiles(0x8C94A0, 0x747C8C, 3, 31);
+                    if (s == Skin.Wall) return Tiles(0xD0D4CC, 0xB8C0BC, 5, 32, 6);
+                    if (s == Skin.Paint) return Worn(0xA85040, 33, 200, specks);
+                    if (s == Skin.Seat) return Worn(0xE0DCC8, 34, 160, specks);
+                    return Worn(0x8C949C, 35, 160, specks);
+                case RoomKind.Gym:
+                    if (s == Skin.Floor) return Tiles(0x6484B4, 0x5474A4, 4, 41);
+                    if (s == Skin.Wall) return Tiles(0xECF0F4, 0xD4E0EC, 6, 42);
+                    if (s == Skin.Paint) return Worn(0x5C90D0, 43, 120, specks);
+                    if (s == Skin.Seat) return Worn(0xF0A030, 44, 80, specks);
+                    return Worn(0xC0CCD8, 45, 100, specks);
+                case RoomKind.Festival:
+                    if (s == Skin.Floor) return Grass();
+                    if (s == Skin.Wall) return Fence();
+                    if (s == Skin.Ceiling || s == Skin.Paint) return NightSky();
+                    return Worn(0xD8CC98, 54, 120, specks);
+                default: return null;
+            }
+        }
+
+        static PixelImage Grass()
+        {
+            var p = new PixelImage(64, 64);
+            var r = new Rng(51);
+            p.Fill(0x5C8C44);
+            for (int i = 0; i < 7; i++) p.Ellipse(8 + r.Int(48), 8 + r.Int(48), 4 + r.Int(7), 3 + r.Int(5), 0x7C6444);
+            p.Speckle(r, 900, new[] { 0x3C6C2C, 0x84B05C, 0x4C3C28 }, .7f);
+            return p;
+        }
+
+        static PixelImage Fence()
+        {
+            var p = new PixelImage(64, 64);
+            var r = new Rng(52);
+            for (int i = 0; i < 6; i++)
+            {
+                int x = i * 64 / 6;
+                p.Rect(x, 0, 64 / 6 + 1, 64, i % 2 == 0 ? 0xA87C4C : 0x986C40);
+                p.Rect(x, 0, 1, 64, 0x3C2818);
+            }
+            p.Rect(0, 12, 64, 1, 0x6C4828); p.Rect(0, 44, 64, 1, 0x6C4828);
+            p.Speckle(r, 400, new[] { 0x3C2818, 0xD0A870 }, .4f);
+            return p;
+        }
+
+        static PixelImage NightSky()
+        {
+            var p = new PixelImage(64, 64);
+            var r = new Rng(53);
+            p.Fill(0x342C68);
+            for (int i = 0; i < 26; i++) p.Set(r.Int(64), r.Int(64), i % 3 == 0 ? 0xFFF0B0 : 0xB0B0E8);
+            return p;
+        }
+
+        public static PixelImage Texture(Skin s, RoomKind room = RoomKind.Nook)
+        {
+            if (Themed(s)) { var themed = Themed(s, room); if (themed != null) return themed; }
             switch (s)
             {
                 case Skin.Floor: return Tiles(0x9A88AC, 0x7F6E96, 4, 11);
@@ -61,7 +134,7 @@ namespace ScoopThePoop.Core
             return p;
         }
 
-        static PixelImage Tiles(int a, int b, int n, int seed)
+        static PixelImage Tiles(int a, int b, int n, int seed, int broken = 0)
         {
             const int S = 64;
             var p = new PixelImage(S, S);
@@ -72,7 +145,10 @@ namespace ScoopThePoop.Core
                     int x0 = x * S / n, y0 = y * S / n;
                     p.Rect(x0, y0, (x + 1) * S / n - x0 - 1, (y + 1) * S / n - y0 - 1, (x + y) % 2 == 0 ? a : b);
                 }
-            p.Speckle(new Rng(seed), 500, new[] { 0x000000, 0xFFFFFF, 0x503018 }, .25f);
+            var r = new Rng(seed);
+            p.Speckle(r, 500, new[] { 0x000000, 0xFFFFFF, 0x503018 }, .25f);
+            for (int i = 0; i < broken; i++) // fêlures
+                for (int x = r.Int(S), y = r.Int(S), k = 0; k < 9; k++) { p.Set(x, y, 0x3C4048); x += r.Int(3) - 1; y--; }
             return p;
         }
 
