@@ -325,18 +325,19 @@ static class Program
     static void Backflow(int i)
     {
         var r = new CleaningRoom(RoomModel.For(i), i, Contract.Backflow); var eyes = r.Model.Viewpoints();
-        int first = r.Lumps.Count, spat = 0, warnings = 0; float gauge = 0; bool back = false, hidden = false; var sw = new System.Diagnostics.Stopwatch(); long slow = 0;
+        int first = r.Lumps.Count, spat = 0, most = 0, warnings = 0; float gauge = 0; bool back = false, hidden = false; var sw = new System.Diagnostics.Stopwatch(); long slow = 0;
         Check(Math.Abs(r.TotalPoints / Balance.TotalPoints(i) - 1.15f) < .002f, $"toilette {i + 1}, la cuvette refoule : 15 % de points en plus");
         r.Gurgled += _ => warnings++;
         r.Spat += (l, _) => { spat++; hidden |= r.Model.Exposure(eyes, l.Base, l.Normal, l.Radius, false) < Balance.MinExposure || !r.Model.IsFree(l.Base.X, l.Base.Z, l.Radius); };
-        void Tick(float s) { for (; s > 0; s -= .1f) { sw.Restart(); r.Step(.1f); slow = Math.Max(slow, sw.ElapsedMilliseconds); back |= r.Progress < gauge - 1e-4f; gauge = r.Progress; } }
+        void Tick(float s) { for (; s > 0; s -= .1f) { int had = spat; sw.Restart(); r.Step(.1f); most = Math.Max(most, spat - had); slow = Math.Max(slow, sw.ElapsedMilliseconds); back |= r.Progress < gauge - 1e-4f; gauge = r.Progress; } }
         Tick(65); int early = spat;
         foreach (var s in r.Stains) s.Finish(); Tick(5);
-        foreach (var l in r.Lumps.ToArray()) { l.Left = 0; Tick(.2f); }
-        Tick(3); bool notYet = !r.Done; int total = r.Lumps.Count - first;
+        foreach (var l in r.Lumps.Take(r.Lumps.Count - 1).ToArray()) l.Left = 0;
+        int rush = spat; Tick(17); rush = spat - rush; // il reste une crotte : deux vagues en 17 s, pas plus
+        Tick(120); bool notYet = !r.Done; int total = r.Lumps.Count - first;
         foreach (var l in r.Lumps) l.Left = 0;
         r.Step(.1f);
-        Check(early >= 4 && early <= 6 && warnings >= 3 && notYet && r.Done && !back && !hidden, $"  {total} crottes, {early} après une minute, le reste d'un coup, la jauge ne recule pas ({slow} ms au pire)");
+        Check(early >= 4 && early <= 6 && most <= 3 && rush <= 9 && total <= 25 && warnings >= 3 && notYet && r.Done && !back && !hidden, $"  {total} crottes, {early} après une minute, jamais plus de {most} à la fois, la jauge ne recule pas ({slow} ms au pire)");
     }
 
     /// <summary>Chaque contrat se finit aussi avec les outils de départ.</summary>

@@ -433,13 +433,14 @@ namespace ScoopThePoop.Core
         public event Action<Vector3> Gurgled;
         /// <summary>Une crotte vient de sortir de cette cuvette. Elle est déjà dans Lumps.</summary>
         public event Action<Lump, Vector3> Spat;
-        int waiting; float waitingPoints, clock; bool warned; Rng luck; Vector3 bowl;
+        int waiting; DirtKind spitKind; float waitingPoints, clock; bool warned; Rng luck; Vector3 bowl;
 
         void PrepareBackflow(int toilet)
         {
             luck = new Rng(31 * toilet + 7);
             float points = TotalPoints * Contracts.BackflowShare;
-            waiting = Math.Max(2, (int)MathF.Round(points / Balance.PointsFor(DirtKind.Soft, hardness)));
+            spitKind = Balance.TourOf(toilet) > 0 ? DirtKind.Sticky : DirtKind.Soft; // plus grosses ensuite, pour ne pas en cracher cinquante
+            waiting = Math.Max(2, (int)MathF.Round(points / Balance.PointsFor(spitKind, hardness)));
             waitingPoints = points / waiting;
             TotalPoints += points; // dès le départ, pour que la jauge ne recule jamais
             NextWave();
@@ -457,19 +458,21 @@ namespace ScoopThePoop.Core
         {
             if (Golem != null) { StepGolem(); return; }
             if (waiting == 0) return;
-            bool all = Progress >= Contracts.BackflowAllAt;
-            if (all && clock > Contracts.BackflowWarning) clock = Contracts.BackflowWarning;
+            bool rush = Progress >= Contracts.BackflowRushAt;
+            if (rush) clock = Math.Min(clock, Contracts.BackflowRushEvery);
+            // plus rien d'autre à nettoyer : on ne fait pas attendre le joueur
+            if (rush && Remaining <= waiting * waitingPoints + .5f) clock = Math.Min(clock, Contracts.BackflowWarning);
             clock -= dt;
             if (!warned && clock <= Contracts.BackflowWarning) { warned = true; Gurgled?.Invoke(bowl); }
             if (clock > 0) return;
-            for (int n = all ? waiting : Math.Min(waiting, 2 + luck.Int(2)); n > 0; n--) Spit();
+            for (int n = Math.Min(waiting, rush ? 3 : 2 + luck.Int(2)); n > 0; n--) Spit();
             if (waiting > 0) NextWave();
         }
 
         void Spit()
         {
-            float r = luck.Range(.085f, .12f);
-            var l = new Lump(DirtKind.Soft, Landing(r), Vector3.UnitY, r, 400 + waiting, waitingPoints);
+            float r = spitKind == DirtKind.Sticky ? luck.Range(.13f, .155f) : luck.Range(.085f, .12f);
+            var l = new Lump(spitKind, Landing(r), Vector3.UnitY, r, 400 + waiting, waitingPoints);
             waiting--;
             Lumps.Add(l);
             Spat?.Invoke(l, bowl);

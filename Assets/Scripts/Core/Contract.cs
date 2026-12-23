@@ -39,8 +39,9 @@ namespace ScoopThePoop.Core
         public const float DarkLight = .07f, TorchRange = 4f, TorchPower = 4.6f;
         // caca béton
         public const float ConcreteFactor = 1.4f;
-        // cuvette qui refoule : part des points ajoutée, secondes entre deux vagues, avertissement, propreté où tout sort
-        public const float BackflowShare = .15f, BackflowEvery = 30f, BackflowWarning = 1.5f, BackflowAllAt = .8f;
+        // cuvette qui refoule : part des points ajoutée, secondes entre deux vagues, avertissement,
+        // puis propreté à partir de laquelle les vagues se rapprochent, et leur nouvel écart
+        public const float BackflowShare = .15f, BackflowEvery = 30f, BackflowWarning = 1.5f, BackflowRushAt = .8f, BackflowRushEvery = 8f;
         // sol savonné : temps pour s'arrêter, en secondes, et ce qu'il en reste à chaque niveau de bottes
         public const float SoapTime = .35f, SoapPerBoots = .75f;
 
