@@ -432,6 +432,24 @@ namespace ScoopThePoop.Core
         }
 
         List<Vector3> eyes;
+        bool blocked;
+
+        /// <summary>Un gros obstacle provisoire : le golem.</summary>
+        public void Block(Vector4 area) { Unblock(); Obstacles.Add(area); blocked = true; eyes = null; }
+        public void Unblock() { if (blocked) Obstacles.RemoveAt(Obstacles.Count - 1); blocked = false; eyes = null; }
+
+        /// <summary>Place libre la plus proche, pour un joueur pris dans un obstacle qui vient d'apparaître.</summary>
+        public Vector3 Free(Vector3 from)
+        {
+            if (IsFree(from.X, from.Z, PlayerRadius)) return from;
+            Vector3 best = Start; float close = 1e9f;
+            foreach (var e in Viewpoints())
+            {
+                var p = new Vector3(e.X, 0, e.Z); float d = (p - from).LengthSquared();
+                if (d < close) { close = d; best = p; }
+            }
+            return best;
+        }
 
         /// <summary>Positions d'yeux où le joueur peut vraiment aller en marchant depuis l'entrée.</summary>
         public List<Vector3> Viewpoints()

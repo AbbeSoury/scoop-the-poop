@@ -27,6 +27,8 @@ namespace ScoopThePoop
         Transform decorRoot, dirtRoot, hand;
         GameObject shown;
         CleaningRoom room;
+        GolemView golem;
+        public GolemView Golem => golem;
 
         public void Init()
         {
@@ -37,6 +39,8 @@ namespace ScoopThePoop
             decorRoot.SetParent(transform);
             dirtRoot = new GameObject("Saleté").transform;
             dirtRoot.SetParent(transform);
+            golem = new GameObject("Golem").AddComponent<GolemView>();
+            golem.transform.SetParent(transform);
             hand = new GameObject("Main").transform;
             hand.SetParent(transform);
 
@@ -79,12 +83,13 @@ namespace ScoopThePoop
 
         public void Show(CleaningRoom r)
         {
-            if (room != null) room.Cleaned -= OnCleaned;
+            if (room != null) { room.Cleaned -= OnCleaned; room.Appeared -= AddStain; }
             foreach (var s in stains) { Destroy(s.Go); Destroy(s.Tex); Destroy(s.Mat); Destroy(s.Mesh); }
             foreach (var l in lumps) { Destroy(l.Go); Destroy(l.Mesh); }
             stains.Clear(); lumps.Clear();
             room = r;
             room.Cleaned += OnCleaned;
+            room.Appeared += AddStain;
             if (shownModel != r.Model)
             {
                 foreach (var g in decor) { Destroy(g.GetComponent<MeshFilter>().sharedMesh); Destroy(g); }
@@ -92,21 +97,24 @@ namespace ScoopThePoop
                 foreach (var m in r.Model.Meshes) decor.Add(Add(m.Skin.ToString(), Convert.Build(m), MaterialFor(m.Skin, r.Model.Kind), decorRoot));
                 shownModel = r.Model;
             }
-            foreach (var d in r.Stains)
-            {
-                var quad = new MeshData(Skin.Soft);
-                var a = d.CellPoint(0, 0); var b = d.CellPoint(Stain.Cells, 0); var c = d.CellPoint(Stain.Cells, Stain.Cells); var e = d.CellPoint(0, Stain.Cells);
-                System.Numerics.Vector2 U(float x, float y) => new System.Numerics.Vector2(x, y);
-                quad.Tri(a, b, c, U(0, 0), U(1, 0), U(1, 1), d.Normal);
-                quad.Tri(a, c, e, U(0, 0), U(1, 1), U(0, 1), d.Normal);
-                var tex = Convert.Build(d.Image);
-                tex.wrapMode = TextureWrapMode.Clamp;
-                var v = new StainView { Data = d, Tex = tex, Pixels = (byte[])d.Image.Rgba.Clone(), Mat = new Material(stainShader) { mainTexture = tex }, Mesh = Convert.Build(quad) };
-                v.Mat.renderQueue = 3000 + stains.Count; // ordre stable quand deux traces se recouvrent
-                v.Go = Add("Trace", v.Mesh, v.Mat, dirtRoot);
-                stains.Add(v);
-            }
-            foreach (var l in r.Lumps) AddLump(l);
+            foreach (var d in r.Stains) AddStain(d);
+            if (r.Golem != null) golem.Show(r.Golem, skin => { var m = new Material(MaterialFor(skin)); m.SetFloat("_CanGlow", 0); return m; });
+            else { golem.Clear(); foreach (var l in r.Lumps) AddLump(l); }
+        }
+
+        void AddStain(Stain d)
+        {
+            var quad = new MeshData(Skin.Soft);
+            var a = d.CellPoint(0, 0); var b = d.CellPoint(Stain.Cells, 0); var c = d.CellPoint(Stain.Cells, Stain.Cells); var e = d.CellPoint(0, Stain.Cells);
+            System.Numerics.Vector2 U(float x, float y) => new System.Numerics.Vector2(x, y);
+            quad.Tri(a, b, c, U(0, 0), U(1, 0), U(1, 1), d.Normal);
+            quad.Tri(a, c, e, U(0, 0), U(1, 1), U(0, 1), d.Normal);
+            var tex = Convert.Build(d.Image);
+            tex.wrapMode = TextureWrapMode.Clamp;
+            var v = new StainView { Data = d, Tex = tex, Pixels = (byte[])d.Image.Rgba.Clone(), Mat = new Material(stainShader) { mainTexture = tex }, Mesh = Convert.Build(quad) };
+            v.Mat.renderQueue = 3000 + stains.Count; // ordre stable quand deux traces se recouvrent
+            v.Go = Add("Trace", v.Mesh, v.Mat, dirtRoot);
+            stains.Add(v);
         }
 
         LumpView AddLump(Lump l)
@@ -146,7 +154,7 @@ namespace ScoopThePoop
             }
         }
 
-        public void ShakeLump(Lump l) { foreach (var v in lumps) if (v.Data == l) v.Shake = .1f; }
+        public void ShakeLump(Lump l) { golem.Shake(l); foreach (var v in lumps) if (v.Data == l) v.Shake = .1f; }
 
         /// <summary>Place l'outil contre le point visé, orienté depuis l'œil.</summary>
         public void ShowTool(Tool tool, int level, Vector3 eye, Vector3 dir, float distance, bool working, bool visible)

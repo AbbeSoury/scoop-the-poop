@@ -85,13 +85,15 @@ namespace ScoopThePoop.Core
         public readonly float Radius;
         public readonly int Seed;
         public readonly float Total;
+        /// <summary>Morceau du golem, ou None pour une saleté ordinaire. Base est alors le centre du morceau.</summary>
+        public readonly GolemPart Part;
         public float Left;
         public bool Gone => Left <= 0;
-        public Lump(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed, float points)
-        { Kind = kind; Base = at; Normal = normal; Radius = radius; Seed = seed; Total = Left = points; }
+        public Lump(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed, float points, GolemPart part = GolemPart.None)
+        { Kind = kind; Base = at; Normal = normal; Radius = radius; Seed = seed; Total = Left = points; Part = part; }
 
-        public Vector3 Center => Base + Normal * (Radius * (Kind == DirtKind.Crust ? .15f : .75f));
-        public float HitRadius => Radius * 1.1f + .025f;
+        public Vector3 Center => Part != GolemPart.None ? Base : Base + Normal * (Radius * (Kind == DirtKind.Crust ? .15f : .75f));
+        public float HitRadius => Part != GolemPart.None ? Radius : Radius * 1.1f + .025f;
         /// <summary>Échelle affichée : la crotte s'écrase et rétrécit, la croûte garde sa taille jusqu'à sauter.</summary>
         public Vector3 Scale
         {
@@ -114,6 +116,8 @@ namespace ScoopThePoop.Core
         public float Distance;
         public Lump Lump;
         public Stain Stain;
+        /// <summary>Morceau du golem qu'on ne peut pas encore nettoyer.</summary>
+        public bool Asleep;
         public DirtKind Kind => Lump != null ? Lump.Kind : Stain != null ? Stain.Kind : DirtKind.Stain;
         public bool OnDirt => Lump != null || Stain != null;
         public float LeftRatio => Lump != null ? Lump.Left / Lump.Total : Stain != null ? Stain.Left / Stain.Total : 0;
@@ -162,7 +166,43 @@ namespace ScoopThePoop.Core
             if (contract == Contract.Backflow) PrepareBackflow(toilet);
         }
 
-        public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r + waiting * waitingPoints; } }
+        /// <summary>Le golem de fin de tournée, ou null dans une toilette ordinaire.</summary>
+        public readonly Golem Golem;
+        /// <summary>Le golem passe à une autre étape.</summary>
+        public event Action GolemChanged;
+        /// <summary>Une trace vient d'apparaître : la flaque du golem.</summary>
+        public event Action<Stain> Appeared;
+
+        /// <summary>Le festival propre, avec son golem. tour : tournée, à partir de 0.</summary>
+        public CleaningRoom(RoomModel model, Golem golem)
+        {
+            Model = model;
+            Golem = golem;
+            hardness = toughness = DoneAt = 1;
+            Lumps.AddRange(golem.Parts);
+            TotalPoints = golem.Spec.TotalPoints;
+            Vector3 p = Golem.Position;
+            model.Block(new Vector4(p.X - Golem.HalfWidth, p.Z - Golem.HalfDepth, p.X + Golem.HalfWidth, p.Z + Golem.HalfDepth));
+        }
+
+        void StepGolem()
+        {
+            if (!Golem.Advance(Stains.Count > 0 && Stains[0].Gone)) return;
+            if (Golem.Stage == GolemStage.Puddle)
+            {
+                Model.Unblock();
+                var floor = Model.Surfaces[0];
+                var puddle = new Stain(DirtKind.Stain, Look.Splat(900 + Golem.Tour, false, Golem.Tour > 0), Golem.Position + new Vector3(0, .008f, 0), floor, Golem.PuddleSize);
+                float cells = 0; foreach (float a in puddle.Amount) cells += a;
+                puddle.PointsPerCell = Golem.Spec.PuddlePoints / cells;
+                puddle.Recount();
+                Stains.Add(puddle);
+                Appeared?.Invoke(puddle);
+            }
+            GolemChanged?.Invoke();
+        }
+
+        public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r + waiting * waitingPoints + (Golem != null && Golem.Stage < GolemStage.Puddle ? Golem.Spec.PuddlePoints : 0); } }
         public float StainPointsLeft { get { float r = 0; foreach (var s in Stains) r += s.Left; return r; } }
         /// <summary>Part de la pièce déjà propre, de 0 à 1.</summary>
         public float Progress => 1 - Remaining / TotalPoints;
@@ -176,8 +216,8 @@ namespace ScoopThePoop.Core
             return total > 0 ? 1 - left / total : 1;
         }
 
-        public bool Highlight => Progress >= Balance.HighlightAt;
-        public bool Done => Progress >= DoneAt;
+        public bool Highlight => Golem == null && Progress >= Balance.HighlightAt;
+        public bool Done => Golem != null ? Golem.Stage == GolemStage.Done : Progress >= DoneAt;
 
         bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
         {
@@ -318,17 +358,18 @@ namespace ScoopThePoop.Core
             float wall = Model.Raycast(eye, dir, 12f), best = float.PositiveInfinity;
             foreach (var l in Lumps)
             {
-                if (l.Gone) continue;
+                if (l.Gone || Golem != null && !Golem.Solid(l)) continue;
                 Vector3 c = l.Center - eye;
                 float along = Vector3.Dot(c, dir), off = c.LengthSquared() - along * along, r = l.HitRadius;
                 if (along <= 0 || off > r * r) continue;
                 float t = Math.Max(.05f, along - MathF.Sqrt(r * r - off));
-                if (t < best && t < wall + l.Radius * 2 && Grabbable(eye, dir, t, l)) { best = t; h.Lump = l; }
+                if (t < best && (Golem != null ? t < wall : t < wall + l.Radius * 2 && Grabbable(eye, dir, t, l))) { best = t; h.Lump = l; }
             }
             if (h.Lump != null) h.Distance = best;
             else if (!float.IsInfinity(wall)) h.Distance = wall;
             else return h;
             h.Hit = true;
+            h.Asleep = Golem != null && h.Lump != null && !Golem.Sensitive(h.Lump);
             h.Point = eye + dir * h.Distance;
             h.InReach = h.Distance <= Balance.Reach;
             h.Tank = h.Lump == null && Model.IsTank(h.Point);
@@ -353,7 +394,7 @@ namespace ScoopThePoop.Core
             float v = hasLast ? (h.Point - from).Length() / dt : 0;
             speed += (v - speed) * Math.Min(1, dt * 8);
             last = h.Point; hasLast = true;
-            if (!h.OnDirt) return WorkResult.Nothing;
+            if (!h.OnDirt || h.Asleep) return WorkResult.Nothing;
 
             bool right = Balance.ToolFor(h.Kind) == tool;
             float budget = level.Power * Balance.Pace * dt * (right ? 1 : Balance.WrongToolFactor);
@@ -414,6 +455,7 @@ namespace ScoopThePoop.Core
         /// <summary>Le temps passe pendant le nettoyage.</summary>
         public void Step(float dt)
         {
+            if (Golem != null) { StepGolem(); return; }
             if (waiting == 0) return;
             bool all = Progress >= Contracts.BackflowAllAt;
             if (all && clock > Contracts.BackflowWarning) clock = Contracts.BackflowWarning;

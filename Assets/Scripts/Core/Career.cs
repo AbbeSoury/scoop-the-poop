@@ -108,21 +108,35 @@ namespace ScoopThePoop.Core
             return add;
         }
 
-        /// <summary>Encaisse le reste de la paie, le bonus du contrat, la prime si la tournée est finie, et passe à la toilette suivante.</summary>
-        public (int rest, int extra, int bonus) CompleteToilet(float seconds)
+        /// <summary>Le golem de cette tournée attend, à partir de 0 ; -1 sinon. La prime tombe quand il est nettoyé.</summary>
+        public int Golem { get; private set; } = -1;
+
+        /// <summary>Encaisse le golem : la prime de la tournée.</summary>
+        public int BeatGolem(float seconds)
         {
-            if (Finished) return (0, 0, 0);
+            if (Golem < 0) return 0;
+            int bonus = Balance.Tours[Golem].Bonus;
+            Money += bonus;
+            TotalSeconds += Math.Max(0, seconds);
+            Golem = -1;
+            return bonus;
+        }
+
+        /// <summary>Encaisse le reste de la paie et le bonus du contrat, puis passe à la toilette suivante. La dernière d'une tournée réveille le golem.</summary>
+        public (int rest, int extra) CompleteToilet(float seconds)
+        {
+            if (Finished || Golem >= 0) return (0, 0);
             int rest = Balance.Toilets[Toilet].Pay - Advance;
-            int bonus = (Toilet + 1) % Balance.ToiletsPerTour == 0 ? Balance.Tours[Balance.TourOf(Toilet)].Bonus : 0;
+            if ((Toilet + 1) % Balance.ToiletsPerTour == 0) Golem = Balance.TourOf(Toilet);
             int extra = Contracts.Extra(Contract, Toilet);
-            Money += rest + extra + bonus;
+            Money += rest + extra;
             TotalSeconds += Math.Max(0, seconds);
             Advance = 0;
             Toilet++;
             before = offers;
             offers = new Contract[Contracts.CardsDrawn];
             Contract = Contract.Normal;
-            return (rest, extra, bonus);
+            return (rest, extra);
         }
 
         public bool CanReplay(int toilet) => toilet >= 0 && toilet < Toilet;
@@ -138,8 +152,8 @@ namespace ScoopThePoop.Core
         }
 
         // ---------- sauvegarde ----------
-        public string Save() => string.Format(CultureInfo.InvariantCulture, "3;{0};{1};{2};{3};", Money, Toilet, (int)TotalSeconds, Advance) + string.Join(";", levels)
-            + $";{seed};{(int)Contract};{(int)offers[0]};{(int)offers[1]};{(int)before[0]};{(int)before[1]}";
+        public string Save() => string.Format(CultureInfo.InvariantCulture, "4;{0};{1};{2};{3};", Money, Toilet, (int)TotalSeconds, Advance) + string.Join(";", levels)
+            + $";{seed};{(int)Contract};{(int)offers[0]};{(int)offers[1]};{(int)before[0]};{(int)before[1]};{(Golem >= 0 ? 1 : 0)}";
 
         /// <summary>Relit une sauvegarde. Une sauvegarde absente ou abîmée donne une partie neuve.</summary>
         public static Career Load(string text)
@@ -151,7 +165,8 @@ namespace ScoopThePoop.Core
             if (v[0] == 1 && v.Length == 7) return LoadFirst(v);
             // version 2 : la même sans les contrats. Son tirage part de ce qu'elle contient, pour rester stable.
             bool old = v[0] == 2 && v.Length == 5 + Kinds;
-            if (!old && (v[0] != 3 || v.Length != 11 + Kinds)) return new Career();
+            // version 3 : sans golem. La prime de la tournée y était déjà versée avec la chasse.
+            if (!old && !(v[0] == 3 && v.Length == 11 + Kinds) && !(v[0] == 4 && v.Length == 12 + Kinds)) return new Career();
             var c = new Career(old ? 1 + (v[1] % 99991 * 31 + v[3] % 99991) % 99991 : v[5 + Kinds]);
             if ( v[2] > Balance.Toilets.Length) return c;
             if (v[4] > (v[2] < Balance.Toilets.Length ? Balance.Toilets[v[2]].Pay : 0)) return c;
@@ -159,6 +174,7 @@ namespace ScoopThePoop.Core
             c.Money = v[1]; c.Toilet = v[2]; c.TotalSeconds = v[3]; c.Advance = v[4];
             Array.Copy(v, 5, c.levels, 0, Kinds);
             if (!old) c.LoadContracts(v, 6 + Kinds);
+            if (v[0] == 4 && v[11 + Kinds] == 1 && c.Toilet > 0 && c.Toilet % Balance.ToiletsPerTour == 0) c.Golem = Balance.TourOf(c.Toilet - 1);
             return c;
         }
 

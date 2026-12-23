@@ -100,7 +100,7 @@ namespace ScoopThePoop
         {
             Set(State.Title);
             bool started = career.Toilet > 0 || career.Money > 0;
-            hud.Title(started, () => { if (career.Toilet > 0) ShowShop("Content de te revoir !"); else if (started) StartToilet(); else Welcome(); },
+            hud.Title(started, () => { if (career.Golem >= 0) StartCoroutine(Rise()); else if (career.Toilet > 0) ShowShop("Content de te revoir !"); else if (started) StartToilet(); else Welcome(); },
                 () => hud.Confirm("Effacer ta partie ?", "Ton argent et ton équipement seront perdus.", Restart, ShowTitle),
                 () => hud.HowTo("Retour", ShowTitle), Quit);
         }
@@ -176,29 +176,92 @@ namespace ScoopThePoop
             foreach (var b in model.FlushButtons) view.Burst(b.U(), 30, true);
             hud.Say("Pschhhhh !");
             yield return new WaitForSeconds(1.5f);
-            int pay, extra = 0, bonus = 0;
+            int pay, extra = 0;
             if (replay >= 0) { pay = career.CompleteReplay(replay, seconds); hud.Say($"+ {pay} €"); }
             else
             {
                 int rest;
-                (rest, extra, bonus) = career.CompleteToilet(seconds);
+                (rest, extra) = career.CompleteToilet(seconds);
                 pay = Balance.Toilets[current].Pay + extra;
                 hud.Say($"+ {rest} €" + (extra > 0 ? $"\n{Contracts.Of(contract).Name} : + {extra} €" : ""), 4);
             }
-            bool last = replay < 0 && career.Finished;
             replay = -1;
             Save();
             sound.Play(Sfx.Money);
             yield return new WaitForSeconds(extra > 0 ? 2.2f : 1.2f);
-            if (bonus > 0)
+            contract = Contract.Normal;
+            if (career.Golem >= 0) { yield return Rise(); yield break; }
+            ShowShop($"Toilette propre : {pay} € en tout.");
+        }
+
+        /// <summary>Fin de tournée : le sol gronde et le golem se lève au milieu du festival.</summary>
+        IEnumerator Rise()
+        {
+            current = (career.Golem + 1) * Balance.ToiletsPerTour - 1;
+            replay = -1; contract = Contract.Normal; soap = null; robot = null;
+            if (state == State.Title)
             {
-                hud.Say($"Tournée {Balance.TourOf(current) + 1} terminée !\nPrime : + {bonus} €", 9);
-                sound.Play(Sfx.Money);
-                foreach (var b in model.FlushButtons) view.Burst(b.U(), 40, true);
-                yield return new WaitForSeconds(2.8f);
+                // reprise d'une partie quittée pendant le golem
+                model = RoomModel.For(current);
+                feet = model.Start.U(); look.Yaw = model.StartYaw; look.Pitch = 8; look.Hand = default;
             }
-            if (last) ShowEnd();
-            else ShowShop(bonus > 0 ? "Les mêmes salles reviennent, plus sales. La boutique a du nouveau." : $"Toilette propre : {pay} € en tout.");
+            screen.Light(model, false);
+            room = new CleaningRoom(model, new Golem(career.Golem));
+            room.Cleaned += (p, k) => sound.Play(Sfx.Clean, .1f, .6f);
+            room.GolemChanged += OnGolemChanged;
+            robot = career.LevelOf(Gear.Robot) > 0 ? new Robot(room) : null;
+            view.Show(room);
+            feet = model.Free(feet.N()).U();
+            seconds = 0; highlighted = started = false;
+            Set(State.Paying);
+            PlaceCamera();
+            hud.Say("Le sol gronde...", 9);
+            sound.Play(Sfx.Rumble);
+            Vector3 to = Golem.Position.U() - feet;
+            float facing = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+            while (view.Golem.Risen < 1)
+            {
+                // le regard se tourne tout seul vers lui
+                look.Yaw = Mathf.LerpAngle(look.Yaw, facing, Time.deltaTime * 3);
+                look.Pitch = Mathf.Lerp(look.Pitch, 10, Time.deltaTime * 3);
+                look.Hand = System.Numerics.Vector2.Lerp(look.Hand, default, Mathf.Min(1, Time.deltaTime * 6));
+                PlaceCamera();
+                if (Random.value < Time.deltaTime * 25) view.Burst(Golem.Position.U() + new Vector3(Random.Range(-.5f, .5f), .1f, Random.Range(-.4f, .4f)), 2, false);
+                yield return null;
+            }
+            sound.Play(Sfx.Grumble);
+            hud.Say("LE GOLEM DE CACA !\nDémonte-le morceau par morceau", 4);
+            Set(State.Cleaning);
+        }
+
+        void OnGolemChanged()
+        {
+            Vector3 at = Golem.Position.U() + Vector3.up;
+            view.Burst(at, 25, false);
+            switch (room.Golem.Stage)
+            {
+                case GolemStage.Trunk: sound.Play(room.Golem.Spec.ClogPoints > 0 ? Sfx.Pop : Sfx.Grumble); break;
+                case GolemStage.Puddle: sound.Play(Sfx.Pop); hud.Say("Splotch !"); break;
+                case GolemStage.Done: break;
+                default: sound.Play(Sfx.Grumble); break;
+            }
+        }
+
+        /// <summary>Le golem est nettoyé : la prime tombe du ciel.</summary>
+        IEnumerator GolemDown()
+        {
+            Set(State.Paying);
+            int tour = career.Golem + 1, bonus = career.BeatGolem(seconds);
+            Save();
+            hud.Say($"Golem nettoyé, tournée {tour} terminée !\nPrime : + {bonus} €", 9);
+            for (int i = 0; i < 9; i++)
+            {
+                if (i % 3 == 0) sound.Play(Sfx.Money);
+                view.Burst(Golem.Position.U() + new Vector3(Random.Range(-1f, 1f), 2.6f, Random.Range(-.8f, .8f)), 10, true);
+                yield return new WaitForSeconds(.35f);
+            }
+            if (career.Finished) ShowEnd();
+            else ShowShop("Les mêmes salles reviennent, plus sales. La boutique a du nouveau.");
         }
 
         static void Quit()
@@ -255,9 +318,10 @@ namespace ScoopThePoop
                 tutorial.Step(did);
                 if (started && robot != null) robot.Step(career.Current(Gear.Robot), dt);
                 if (started) room.Step(dt);
-                if (replay < 0) gain = career.PayProgress(room.Progress / room.DoneAt);
+                if (replay < 0 && room.Golem == null) gain = career.PayProgress(room.Progress / room.DoneAt);
                 if (room.Highlight && !highlighted) { highlighted = true; hud.Say("Presque ! Finis ce qui brille"); }
-                if (room.Done)
+                if (room.Golem != null) { if (room.Done) StartCoroutine(GolemDown()); }
+                else if (room.Done)
                 {
                     room.FinishAll();
                     tutorial.RoomDone();
@@ -272,13 +336,25 @@ namespace ScoopThePoop
             Vector3[] points = System.Array.Empty<Vector3>();
             if (state == State.Flush) points = flushMarks;
             else if (state == State.Cleaning && !marks && tutorial.Target.HasValue && view.Nearest(tutorial.Target.Value, eye) is Vector3 near) points = new[] { near };
+            if (room.Golem != null)
+            {
+                view.Golem.Pose(eye, dt);
+                // la partie sensible brille toujours, sinon on ne saurait pas par où commencer
+                if (state == State.Cleaning && room.Golem.Stage < GolemStage.Puddle)
+                {
+                    Shader.SetGlobalFloat("_ScoopGlow", .35f + .35f * Mathf.Sin(Time.time * 5));
+                    marks = false;
+                    points = view.Golem.Mark(eye) is Vector3 part ? new[] { part } : points;
+                }
+            }
             view.ShowMarks(marks, points);
-            hud.ShowLesson(tutorial);
+            if (room.Golem != null) hud.ShowGolem(room, career, state == State.Cleaning || state == State.Paused);
+            else hud.ShowLesson(tutorial);
             view.ShowTool(tool, career.LevelInHand(tool, contract) - 1, eye, dir, hit.Hit ? hit.Distance : 2, working, state != State.Title);
             view.ShowRobot(state == State.Title ? null : robot, career.LevelOf(Gear.Robot) - 1);
-            hud.Refresh(career, current, replay >= 0, state == State.Cleaning || state == State.Paused ? room.Progress / room.DoneAt : 1, tool, gain, contract);
+            hud.Refresh(career, current, replay >= 0, room.Golem != null, state == State.Cleaning || state == State.Paused ? room.Progress / room.DoneAt : 1, tool, gain, contract);
             hud.Zones(room);
-            hud.Target(state == State.Cleaning ? hit : new AimHit { Hit = hit.Hit, InReach = hit.InReach }, look.Hand.U(), tool, career);
+            hud.Target(state == State.Cleaning ? hit : new AimHit { Hit = hit.Hit, InReach = hit.InReach }, look.Hand.U(), tool, career, room.Golem);
         }
 
         bool Clean(AimHit hit, ToolLevel level, float dt)

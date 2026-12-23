@@ -289,6 +289,63 @@ namespace ScoopThePoop.Core
             return s.Meshes[0];
         }
 
+        // ---------- le golem ----------
+        public const float GolemLayerHalf = .2f, GolemEyeGap = .1f;
+
+        /// <summary>Un morceau du golem, centré à l'origine, le haut vers +Y. À chaque tournée il change de mine.</summary>
+        public static Shapes GolemPiece(GolemPart part, int tour, float r, int seed)
+        {
+            var s = new Shapes(10);
+            var rng = new Rng(seed + tour * 13);
+            Skin skin = tour == 3 ? Skin.Fossil : Skin.Soft, other = tour == 0 ? Skin.Soft : tour == 1 ? Skin.Sticky : tour == 2 ? Skin.Clog : Skin.Crust;
+            // un boudin qui fait le tour, comme une crotte bien roulée
+            void Coil(float y, float ring, float thick, float turn) => s.Tube(skin, t =>
+            {
+                float a = t * 6.283f + turn;
+                return new Vector4(MathF.Cos(a) * ring, y + (t - .5f) * thick * .7f, MathF.Sin(a) * ring, thick * (t < .02f || t > .98f ? .5f : 1));
+            }, 16, 6, Matrix4x4.Identity);
+            void Bump(Skin k, float a, float y, float d, float size) => s.Sphere(k, size, Shapes.At(MathF.Cos(a) * d, y, MathF.Sin(a) * d, 0, a), 3);
+            switch (part)
+            {
+                case GolemPart.Plate: s.Meshes.Add(Lump(DirtKind.Crust, r, seed)); return s;
+                case GolemPart.Clog: s.Meshes.Add(Lump(DirtKind.Clog, r, seed)); return s;
+                case GolemPart.Heart: s.Lathe(Skin.Fossil, Matrix4x4.Identity, 0, -r, r * .8f, -r * .75f, r, 0, r * .75f, r * .7f, 0, r * .95f); for (int i = 0; i < 5; i++) Bump(Skin.Fossil, i * 1.26f, r * (.2f - i % 2 * .5f), r * .8f, r * .3f); return s;
+                case GolemPart.Head:
+                    s.Sphere(skin, r * .96f, Matrix4x4.Identity, 5);
+                    s.Tube(skin, t => new Vector4(MathF.Cos(t * 11) * r * .55f * (1 - t), r * (.6f + t * .75f), MathF.Sin(t * 11) * r * .55f * (1 - t), r * (.34f * (1 - t) + .04f)), 16, 6, Matrix4x4.Identity); // la mèche
+                    if (tour > 0) for (int i = 0; i < 3; i++) Bump(other, .3f + i * 1.25f, -r * .3f + i * r * .3f, r * .78f, r * .26f);
+                    return s;
+                case GolemPart.ArmLeft: case GolemPart.ArmRight:
+                    {
+                        float side = part == GolemPart.ArmLeft ? -1 : 1;
+                        s.Tube(skin, t => new Vector4(side * (-.2f + MathF.Sin(t * 2.6f) * .24f), .3f - t * .52f, 0, .095f + t * .035f), 7, 7, Matrix4x4.Identity);
+                        s.Sphere(skin, .15f, Shapes.At(-side * .03f, -.24f, 0));
+                        for (int i = 0; i < 3; i++) s.Sphere(other, .055f, Shapes.At(side * (-.12f + i * .09f), -.36f, 0), 3); // doigts
+                        return s;
+                    }
+                default:
+                    {
+                        const float H = GolemLayerHalf;
+                        s.Lathe(skin, Matrix4x4.Identity, 0, -H, r * .72f, -H, r * .9f, -H * .3f, r * .86f, H * .5f, r * .62f, H, 0, H);
+                        Coil(-H * .35f, r * .8f, r * .2f, seed); Coil(H * .45f, r * .72f, r * .2f, seed + 2);
+                        if (tour > 0) for (int i = 0; i < 5; i++) Bump(other, i * 1.26f + rng.Next(), rng.Range(-.12f, .14f), r * .86f, r * rng.Range(.16f, .26f));
+                        if (part == GolemPart.LayerBottom) // jambes courtes et gros pieds
+                            for (int i = -1; i < 2; i += 2)
+                            {
+                                s.Cylinder(skin, .17f, .15f, .34f, Shapes.At(i * .2f, -.32f, 0));
+                                s.Lathe(skin, Shapes.At(i * .22f, -.52f, .06f, 0, 0, 0, 1, 1, 1.35f), 0, 0, .18f, 0, .18f, .06f, .1f, .13f, 0, .14f);
+                            }
+                        return s;
+                    }
+            }
+        }
+
+        // le visage regarde vers +Z dans Unity ; les formes se posent en Z négatif ici
+        public static Shapes GolemFace() { var s = new Shapes(8); for (int i = -1; i < 2; i += 2) s.Sphere(Skin.Paper, .075f, Shapes.At(i * GolemEyeGap, .05f, .015f, 0, 0, 0, 1, 1.15f, .8f)); return s; }
+        public static Shapes GolemPupil() { var s = new Shapes(6); s.Sphere(Skin.Dark, .034f, Shapes.At(0, 0, -.015f, 0, 0, 0, 1, 1.2f, .7f), 3); return s; }
+        public static Shapes GolemBrow() { var s = new Shapes(4); s.Box(Skin.Dark, .14f, .035f, .04f, Matrix4x4.Identity); return s; }
+        public static Shapes GolemMouth() { var s = new Shapes(8); s.Sphere(Skin.Dark, .05f, Shapes.At(0, -.1f, .01f, 0, 0, 0, 1.6f, .6f, .7f)); return s; }
+
         /// <summary>Le robot : une soucoupe à brosses, posée à l'origine, le haut vers +Y.</summary>
         public static Shapes RobotModel(int level)
         {

@@ -28,7 +28,7 @@ static class Program
         parts["sans"] = () => PlayAll(false, Balance.ToiletsPerTour);
         parts["regles"] = () =>
         {
-            CareerRules(); Lessons(); foreach (var k in Enum.GetValues<RoomKind>()) Geometry(new RoomModel(k)); View(); Sounds(); Tools(); Helper(); ContractRules();
+            CareerRules(); Lessons(); foreach (var k in Enum.GetValues<RoomKind>()) Geometry(new RoomModel(k)); View(); Sounds(); Tools(); Helper(); ContractRules(); GolemRules();
             for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
         };
         Parallel.ForEach(parts.Where(p => args.Length == 0 || args.Contains(p.Key)), new ParallelOptions { MaxDegreeOfParallelism = Math.Max(1, Environment.ProcessorCount - 1) }, p =>
@@ -48,13 +48,13 @@ static class Program
         Check(!c.CanBuy(Gear.Brush) && !c.Buy(Gear.Brush), "sans argent, pas d'achat");
         Check(c.PayProgress(.5f) == 12 && c.PayProgress(.5f) == 0 && c.PayProgress(1) == 12 && c.Money == 24, "40 % de la paie tombe pendant le nettoyage");
         Check(c.PayProgress(0) == 0 && c.PayProgress(1) == 0 && Career.Load(c.Save()).PayProgress(1) == 0, "recommencer ou recharger ne paie pas deux fois");
-        Check(c.CompleteToilet(100) == (36, 0, 0) && c.Money == 60 && c.Toilet == 1, "la première toilette paie 60 € en tout");
+        Check(Finish(c, 100) == (36, 0, 0) && c.Money == 60 && c.Toilet == 1, "la première toilette paie 60 € en tout");
         Check(c.Buy(Gear.Brush) && c.Money == 0 && c.LevelOf(Gear.Brush) == 2, "la brosse neuve coûte 60 €");
         var d = Career.Load(c.Save());
         Check(d.Save() == c.Save() && d.LevelOf(Tool.Brush) == 2 && d.TotalSeconds == 100, "la sauvegarde se relit");
         Check(d.CanReplay(0) && !d.CanReplay(1) && d.CompleteReplay(0, 10) == 30 && d.Money == 30 && d.Toilet == 1, "refaire une toilette paie la moitié, sans avancer");
         string blank = new Career().Save();
-        foreach (string bad in new[] { null, "", "x", "1;-5;0;0;0;0;0", "1;0;9;0;0;0;0", "1;0;0;7;0;0;0", "2;0;0;0;0;0;0", "2;0;21;0;0;1;1;1;0;0;0;0", "2;0;0;0;99;1;1;1;0;0;0;0", "2;0;0;0;0;0;1;1;0;0;0;0", "2;0;0;0;0;7;1;1;0;0;0;0", "3;0;0;0;0;1;1;1;0;0;0;0", "4;0;0;0;0;1;1;1;0;0;0;0;1;0;0;0;0;0" })
+        foreach (string bad in new[] { null, "", "x", "1;-5;0;0;0;0;0", "1;0;9;0;0;0;0", "1;0;0;7;0;0;0", "2;0;0;0;0;0;0", "2;0;21;0;0;1;1;1;0;0;0;0", "2;0;0;0;99;1;1;1;0;0;0;0", "2;0;0;0;0;0;1;1;0;0;0;0", "2;0;0;0;0;7;1;1;0;0;0;0", "3;0;0;0;0;1;1;1;0;0;0;0", "4;0;0;0;0;1;1;1;0;0;0;0;1;0;0;0;0;0", "5;0;0;0;0;1;1;1;0;0;0;0;1;0;0;0;0;0;0" })
             Check(Career.Load(bad).Save() == blank, $"sauvegarde abîmée « {bad} » : partie neuve");
         d = Career.Load("1;40;5;2;1;2;900");
         Check(d.Toilet == 5 && d.Money == 190 && d.LevelOf(Gear.Brush) == 3 && d.LevelOf(Gear.Shovel) == 2 && d.LevelOf(Gear.Robot) == 0 && d.TotalSeconds == 900, "une partie du premier POC continue à la toilette 6");
@@ -65,14 +65,14 @@ static class Program
         {
             if (c.Toilet % 5 == 0) shelves.Add(string.Join(" ", Enum.GetValues<Gear>().Where(c.OnSale)));
             if (c.Finished) break;
-            var (rest, extra, bonus) = c.CompleteToilet(1); earned += rest + extra + bonus;
+            var (rest, extra, bonus) = Finish(c, 1); earned += rest + extra + bonus;
         }
         Check(shelves[0] == "Brush Shovel Scraper" && shelves[1] == "Brush Shovel Scraper Boots" && shelves[2] == "Brush Shovel Scraper Plunger Boots Robot" && shelves[3].Contains("Chisel"), "les nouveautés arrivent à la bonne tournée");
         Check(earned == 31890 && Balance.Shop.Sum(f => f.Sum(l => l.Price)) == 37560, $"{earned} € à gagner, catalogue de {Balance.Shop.Sum(f => f.Sum(l => l.Price))} €");
         c = new Career(); int waits = 0;
         while (true)
         {
-            c.CompleteToilet(1); if (c.Finished) break;
+            Finish(c, 1); if (c.Finished) break;
             if (c.Goal is Gear g && c.Buy(g)) continue;
             waits++; Log($"       pas d'achat possible avant la toilette {c.Toilet + 1}");
         }
@@ -80,8 +80,8 @@ static class Program
         for (int f = 0; f < Balance.Shop.Length; f++)
             for (int l = 1; l < Balance.Shop[f].Length; l++)
                 if (Balance.Shop[f][l].Price <= Balance.Shop[f][l - 1].Price || (Balance.Shop[f][l].Power > Balance.Shop[f][l - 1].Power) == (f == (int)Gear.Boots)) Check(false, $"{Balance.Shop[f][l].Name} : prix ou force incohérents");
-        var ends = new Career(); while (!ends.Finished) ends.CompleteToilet(0);
-        Check(Career.Load(ends.Save()).Finished && ends.CompleteToilet(1) == (0, 0, 0) && ends.PayProgress(1) == 0 && ends.CanReplay(19), "partie finie : elle se recharge, et on peut encore refaire une toilette");
+        var ends = new Career(); while (!ends.Finished) Finish(ends, 0);
+        Check(Career.Load(ends.Save()).Finished && Finish(ends, 1) == (0, 0, 0) && ends.PayProgress(1) == 0 && ends.CanReplay(19), "partie finie : elle se recharge, et on peut encore refaire une toilette");
     }
 
     static void Lessons()
@@ -221,6 +221,46 @@ static class Program
         Check(worst < Balance.StainDoneAt, $"  traces toutes nettoyables (au pire {worst:P1} hors d'atteinte)");
     }
 
+    /// <summary>Finit la toilette, et le golem s'il y en a un.</summary>
+    static (int rest, int extra, int bonus) Finish(Career c, float seconds) { var (rest, extra) = c.CompleteToilet(seconds); return (rest, extra, c.BeatGolem(0)); }
+
+    static void GolemRules()
+    {
+        var c = Career.Load("3;100;4;10;0;2;2;2;0;0;0;0;7;0;0;0;0;0");
+        Check(c.Money == 100 && c.CompleteToilet(5) == (300, 0) && c.Golem == 0 && c.Money == 400 && c.Toilet == 5, "golem : la cinquième toilette est payée sans la prime, et le golem se lève");
+        c = Career.Load(c.Save());
+        Check(c.Golem == 0 && c.Money == 400 && c.CompleteToilet(5) == (0, 0) && c.Toilet == 5, "golem : quitter pendant le golem le garde pour la reprise");
+        Check(c.BeatGolem(60) == 150 && c.Money == 550 && c.Golem < 0 && c.BeatGolem(1) == 0 && Career.Load(c.Save()).Golem < 0, "golem : la prime tombe une seule fois");
+        Check(Career.Load("3;700;5;10;0;2;2;2;0;0;0;0;7;0;0;0;0;0").Golem < 0, "golem : une ancienne partie qui a déjà sa prime ne le revoit pas");
+
+        for (int t = 0; t < 4; t++)
+        {
+            var m = RoomModel.For(4); var room = new CleaningRoom(m, new Golem(t)); var g = room.Golem; var eyes = m.Viewpoints();
+            bool Aimed(Lump l) => eyes.Any(e => { var h = room.Aim(e, Vector3.Normalize(l.Center - e), .1f); return h.Lump == l && h.InReach && !h.Asleep; });
+            var order = new List<GolemStage>(); bool ok = true, asleep = false; float gauge = 0; bool back = false;
+            Check(Math.Abs(room.Remaining - g.Spec.TotalPoints) < 1 && m.Free(Golem.Position) is var f && m.IsFree(f.X, f.Z, RoomModel.PlayerRadius) && m.Free(m.Start) == m.Start, $"golem {t + 1} : {g.Spec.TotalPoints} points, le joueur est poussé dehors s'il est dessous");
+            while (g.Stage < GolemStage.Puddle)
+            {
+                if (order.Count == 0 || order[^1] != g.Stage) order.Add(g.Stage);
+                var now = g.Parts.Where(g.Sensitive).ToList(); ok &= now.Count > 0 && now.All(Aimed);
+                var other = g.Parts.FirstOrDefault(l => g.Solid(l) && !g.Sensitive(l));
+                if (other != null) { float left = other.Left; room.Work(Tool.Shovel, Balance.Shop[1][5], new AimHit { Hit = true, InReach = true, Lump = other, Asleep = true, Point = other.Center }, 1); asleep |= other.Left < left; }
+                now[0].Left = 0; room.Step(.1f); back |= room.Progress < gauge; gauge = room.Progress;
+                if (order.Count > 9) break;
+            }
+            string want = "Shell Limbs " + (t > 1 ? "Clog " : "") + "Trunk" + (t > 2 ? " Heart" : "");
+            Check(ok && string.Join(" ", order) == want, $"  étapes : {string.Join(", ", order)}, chaque partie visible et à portée, dos compris");
+            Check(!asleep && !back && room.Stains.Count == 1 && Math.Abs(room.Stains[0].Left - g.Spec.PuddlePoints) < 1 && !room.Done && m.IsFree(0, -.4f, .2f), "  une seule partie sensible à la fois, puis la flaque");
+            room.Stains[0].Finish(); room.Step(.1f); Check(room.Done && room.Progress == 1, "  la flaque frottée, c'est fini");
+        }
+        string[] kits = { "2;3;2;0;0;0;0", "4;4;3;0;0;2;0", "5;5;4;1;0;2;0", "6;5;5;2;2;3;1" }; // ce que le joueur simulé possède à ce moment;
+        for (int t = 0; t < 4; t++)
+        {
+            float bought = PlayRoom(new CleaningRoom(RoomModel.For(4), new Golem(t)), Career.Load($"2;0;{t * 5 + 4};0;0;{kits[t]}"), Contract.Normal), bare = PlayRoom(new CleaningRoom(RoomModel.For(4), new Golem(t)), new Career(), Contract.Normal);
+            Check(bought > 45 && bought < 210 && bare < 3600, $"golem {t + 1} : {(int)bought / 60}:{(int)bought % 60:00} avec achats, {(int)bare / 60}:{(int)bare % 60:00} avec les outils de départ");
+        }
+    }
+
     static void ContractRules()
     {
         // une partie qui avait déjà un équipement avant les contrats
@@ -231,8 +271,8 @@ static class Program
         Check(o.Length == 2 && o[0] != o[1] && o.All(k => k != Contract.Normal) && Career.Load(c.Save()).Offers().SequenceEqual(o), "contrats : deux cartes différentes, les mêmes après rechargement");
         Check(!c.Sign(Enum.GetValues<Contract>().First(k => k != Contract.Normal && !o.Contains(k))) && c.Sign(o[1]) && Career.Load(c.Save()).Contract == o[1], "contrats : on ne signe que ce qui est proposé, et la signature est gardée");
         int money = c.Money, extra = (int)MathF.Round(140 * Contracts.Of(o[1]).Bonus / 100f);
-        Check(c.CompleteToilet(1) == (110, extra, 0) && c.Money == money + 110 + extra && c.Contract == Contract.Normal, "contrats : le bonus tombe avec la chasse, puis le contrat s'arrête");
-        Check(Career.Load(c.Save() + "9").Toilet == 3, "contrats : un tirage abîmé ne perd pas la partie");
+        Check(Finish(c, 1) == (110, extra, 0) && c.Money == money + 110 + extra && c.Contract == Contract.Normal, "contrats : le bonus tombe avec la chasse, puis le contrat s'arrête");
+        Check(Career.Load(c.Save().Substring(0, c.Save().Length - 2) + "9;0").Toilet == 3, "contrats : un tirage abîmé ne perd pas la partie");
 
         var seen = new Dictionary<Contract, int>(); bool repeat = false, garage = false;
         for (int seed = 1; seed <= 60; seed++)
@@ -246,7 +286,7 @@ static class Program
                     foreach (var k in o) seen[k] = seen.GetValueOrDefault(k) + 1;
                     last = o;
                 }
-                c.CompleteToilet(1); if (seed % 2 == 0) while (c.Goal is Gear g && c.Buy(g)) { }
+                Finish(c, 1); if (seed % 2 == 0) while (c.Goal is Gear g && c.Buy(g)) { }
             }
         }
         Check(!repeat && !garage && seen.Count == 6, "contrats : aucun ne revient deux fois de suite, le garage attend deux outils améliorés, les six sortent (" + string.Join(", ", seen.OrderBy(p => p.Key).Select(p => $"{p.Key} {p.Value}")) + ")");
@@ -325,7 +365,7 @@ static class Program
             }
             if (c.Contract != k) Check(false, "contrat mal signé");
             float t = Play(i, c, k); total += t;
-            c.CompleteToilet(t);
+            Finish(c, t);
             var bought = new List<string>();
             // achète ce qui fait gagner le plus de temps sur la toilette suivante
             while (buys && !c.Finished)
@@ -356,8 +396,12 @@ static class Program
 
     static float Play(int toilet, Career c, Contract k = Contract.Normal)
     {
+        return PlayRoom(new CleaningRoom(RoomModel.For(toilet), toilet, k), c, k, toilet + 1);
+    }
+
+    static float PlayRoom(CleaningRoom room, Career c, Contract k, int number = 0)
+    {
         const float Dt = 1 / 30f;
-        var room = new CleaningRoom(RoomModel.For(toilet), toilet, k);
         var pos = room.Model.Start + new Vector3(0, Balance.EyeHeight, 0);
         var eyes = room.Model.Viewpoints();
         float time = 0; int guard = 0;
@@ -365,9 +409,9 @@ static class Program
         void Pass(float s) { time += s; for (float u = s; u > 0; u -= Dt) room.Step(Math.Min(u, Dt)); if (robot != null) for (; s > 0; s -= Dt) robot.Step(c.Current(Gear.Robot), Dt); }
         while (!room.Done && guard++ < 3000)
         {
-            if (room.Lumps.All(l => l.Gone) && room.Stains.All(s => s.Gone)) { Pass(1); continue; } // attend la vague suivante
+            if (room.Lumps.All(l => l.Gone || room.Golem != null && !room.Golem.Sensitive(l)) && room.Stains.All(s => s.Gone)) { Pass(room.Golem != null ? Dt : 1); continue; } // attend la vague ou l'étape suivante
             // cible la plus proche
-            Lump lump = room.Lumps.Where(l => !l.Gone).OrderBy(l => (l.Center - pos).Length()).FirstOrDefault();
+            Lump lump = room.Lumps.Where(l => !l.Gone && (room.Golem == null || room.Golem.Sensitive(l))).OrderBy(l => (l.Center - pos).Length()).FirstOrDefault();
             Stain stain = room.Stains.Where(s => !s.Gone).OrderBy(s => (s.Center - pos).Length()).FirstOrDefault();
             bool isLump = lump != null && (stain == null || (lump.Center - pos).Length() < (stain.Center - pos).Length());
             Vector3 target = isLump ? lump.Center : Dirtiest(stain, stain.Center);
@@ -408,9 +452,9 @@ static class Program
                 if (mark - room.Remaining > 1) { mark = room.Remaining; idle = 0; }
                 if (idle > 1) break; // rien ne part : ce coin est caché d'ici, on en vise un autre
             }
-            if (Environment.GetEnvironmentVariable("SCOOP_LOG") != null) Log($"{toilet + 1} {(isLump ? lump.Kind.ToString() : "trace")} {target:0.00} {worked:0.0} s, reste {(isLump ? lump.Left : stain.Left):0.0}");
+            if (Environment.GetEnvironmentVariable("SCOOP_LOG") != null) Log($"{number} {(isLump ? lump.Kind.ToString() : "trace")} {target:0.00} {worked:0.0} s, reste {(isLump ? lump.Left : stain.Left):0.0}");
         }
-        Check(room.Done, $"  toilette {toilet + 1} terminée");
+        Check(room.Done, number > 0 ? $"  toilette {number} terminée" : "  golem démonté");
         return time;
     }
 

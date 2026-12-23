@@ -144,10 +144,10 @@ namespace ScoopThePoop
         static string Clock(float s) => s < 3600 ? $"{(int)s / 60} min" : $"{(int)s / 3600} h {(int)s / 60 % 60:00}";
 
         /// <summary>number : toilette affichée, à partir de 0. gain : euros versés pendant cette image.</summary>
-        public void Refresh(Career c, int number, bool replay, float progress, Tool tool, int gain, Contract contract)
+        public void Refresh(Career c, int number, bool replay, bool golem, float progress, Tool tool, int gain, Contract contract)
         {
             terms.text = contract == Contract.Normal ? "" : $"{Core.Contracts.Of(contract).Name} : + {Core.Contracts.Extra(contract, number)} €";
-            toilet.text = $"Toilette {number + 1} / {Balance.Toilets.Length}" + (replay ? " (refaite)" : $"   Tournée {Balance.TourOf(number) + 1}");
+            toilet.text = golem ? $"Golem de la tournée {Balance.TourOf(number) + 1}" : $"Toilette {number + 1} / {Balance.Toilets.Length}" + (replay ? " (refaite)" : $"   Tournée {Balance.TourOf(number) + 1}");
             if (gain > 0) { gained = Time.time < gainUntil ? gained + gain : gain; gainUntil = Time.time + 1.5f; }
             money.text = (Time.time < gainUntil ? $"(+ {gained} €)  " : "") + c.Money + " €";
             float p = Mathf.Clamp01(progress);
@@ -194,31 +194,33 @@ namespace ScoopThePoop
             }
         }
 
-        public void Target(AimHit h, Vector2 screen, Tool tool, Career c)
+        public void Target(AimHit h, Vector2 screen, Tool tool, Career c, Golem golem = null)
         {
             aim.anchorMin = aim.anchorMax = (screen + Vector2.one) / 2;
             aimDot.color = !h.Hit || !h.InReach ? new Color(1, 1, 1, .35f) : h.OnDirt ? Sun : Ink;
             targetBox.gameObject.SetActive(h.OnDirt);
             if (!h.OnDirt) return;
             Tool ideal = Balance.ToolFor(h.Kind), need = c.BestFor(h.Kind);
-            targetName.text = Balance.DirtName(h.Kind);
+            targetName.text = golem == null ? Balance.DirtName(h.Kind) : h.Lump != null ? Golem.NameOf(h.Lump.Part) : "Flaque";
             targetBar.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(h.LeftRatio), 1);
-            targetHint.text = !h.InReach ? "Trop loin, approche-toi"
+            targetHint.text = h.Asleep ? "Pas encore : vise ce qui brille"
+                : !h.InReach ? "Trop loin, approche-toi"
                 : need != tool ? $"Prends l'outil {(int)need + 1} : {Balance.Family((Gear)need).ToLowerInvariant()}"
                 : need != ideal ? ideal == Tool.Plunger ? "Garde le clic (lent sans ventouse)" : "Garde le clic (lent sans burin)"
                 : Balance.IsStain(h.Kind) ? "Maintiens le clic et frotte" : "Maintiens le clic";
-            targetHint.color = h.InReach && need == tool && need == ideal ? Ink : Hot;
+            targetHint.color = !h.Asleep && h.InReach && need == tool && need == ideal ? Ink : Hot;
         }
 
         /// <summary>Propreté de chaque cabine, dans les salles qui en ont.</summary>
         public void Zones(CleaningRoom r)
         {
             string t = "";
-            foreach (var (name, area) in r.Model.Zones)
-            {
-                int p = Mathf.FloorToInt(r.CleanIn(area) * 100);
-                t += p >= 100 ? $"{name} : propre\n" : $"{name} : {p} %\n";
-            }
+            if (r.Golem == null)
+                foreach (var (name, area) in r.Model.Zones)
+                {
+                    int p = Mathf.FloorToInt(r.CleanIn(area) * 100);
+                    t += p >= 100 ? $"{name} : propre\n" : $"{name} : {p} %\n";
+                }
             if (zones.text != t) zones.text = t;
         }
 
@@ -230,6 +232,20 @@ namespace ScoopThePoop
             lessonTitle.text = (t.IsNews ? "NOUVEAU" : $"TUTORIEL {t.Number} / {t.Count}") + "   T pour passer";
             lessonText.text = Tutorial.Text(t.Current);
             lessonBar.rectTransform.anchorMax = new Vector2(t.Progress, 1);
+        }
+
+        /// <summary>La carte de consigne sert aussi au golem : étape, partie à nettoyer et outil à prendre.</summary>
+        public void ShowGolem(CleaningRoom r, Career c, bool on)
+        {
+            lesson.gameObject.SetActive(on);
+            if (!on) return;
+            var g = r.Golem;
+            var (step, count) = g.Steps;
+            Tool need = c.BestFor(g.Kind);
+            lessonTitle.text = $"GOLEM DE CACA   Étape {step} / {count}";
+            lessonText.text = $"{g.Hint}\nOutil : {c.Current((Gear)need).Name.ToLowerInvariant()} ({(int)need + 1})";
+            float p = g.Stage == GolemStage.Puddle && r.Stains.Count > 0 ? 1 - r.Stains[0].Left / r.Stains[0].Total : g.StageProgress;
+            lessonBar.rectTransform.anchorMax = new Vector2(Mathf.Clamp01(p), 1);
         }
 
         public void Say(string text, float seconds = 2.5f) { message.text = text; messageUntil = Time.time + seconds; }
@@ -257,7 +273,7 @@ namespace ScoopThePoop
                 "Chaque caca a son outil : la brosse frotte les traces, la pelle ramasse les crottes, le grattoir décolle les croûtes. Le mauvais outil est très lent.",
                 $"{now} % de la paie tombe pendant que tu nettoies. Le reste arrive quand tout est propre et que tu tires la chasse.",
                 $"La boutique vend de meilleurs outils. La barre en haut montre ton prochain achat. Dès la toilette {Core.Contracts.FirstToilet + 1}, un contrat plus dur rapporte plus.",
-                $"{Balance.ToiletsPerTour} salles font une tournée, avec une prime à la fin. Puis elles reviennent plus sales. Tu peux aussi refaire une toilette à {again} % de sa paie.",
+                $"{Balance.ToiletsPerTour} salles font une tournée. À la fin, un golem de caca garde la prime ! Puis les salles reviennent plus sales. Refaire une toilette : {again} % de sa paie.",
             };
             for (int i = 0; i < titles.Length; i++)
             {

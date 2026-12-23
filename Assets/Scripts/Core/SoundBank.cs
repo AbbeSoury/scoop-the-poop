@@ -2,7 +2,7 @@ using System;
 
 namespace ScoopThePoop.Core
 {
-    public enum Sfx { Scrub, Scoop, Scrape, Clean, Money, Flush, Denied, Click, Gurgle }
+    public enum Sfx { Scrub, Scoop, Scrape, Clean, Money, Flush, Denied, Click, Gurgle, Rumble, Pop, Grumble }
 
     /// <summary>Sons rétro calculés au lancement, repris de la version validée. Aucun fichier audio.</summary>
     public static class SoundBank
@@ -70,6 +70,9 @@ namespace ScoopThePoop.Core
                     }
                 case Sfx.Denied: { var t = new Track(.25f); t.Beep(147, 0, .08f, .12f); t.Beep(110, .1f, .12f, .12f); return t.Done(1.4f); }
                 case Sfx.Gurgle: { var t = new Track(1.3f); float[] f = { 90, 140, 80, 170, 100, 210, 130 }; for (int i = 0; i < f.Length; i++) { t.Tone(true, f[i], f[i] * 1.8f, i * .15f, .13f, .3f); t.Hiss(500, 900, 4, i * .15f + .05f, .08f, .3f); } return t.Done(1.6f); }
+                case Sfx.Rumble: { var t = new Track(3f); for (int i = 0; i < 20; i++) { t.Hiss(90 + i * 9, 60 + i * 6, 1.5f, i * .14f, .3f, .3f + i * .02f); t.Tone(true, 42 + i, 34 + i, i * .14f, .16f, .25f); } return t.Done(1.6f); }
+                case Sfx.Pop: { var t = new Track(.9f); t.Tone(true, 180, 900, 0, .07f, .5f); t.Hiss(1500, 500, 1, .05f, .06f, .5f); t.Hiss(700, 220, 2, .2f, .6f, .35f); return t.Done(1.6f); }
+                case Sfx.Grumble: { var t = new Track(.8f); float[] f = { 95, 82, 104, 70 }; for (int i = 0; i < 4; i++) t.Tone(false, f[i], f[i] * .8f, i * .17f, .15f, .16f); return t.Done(1.6f); }
                 default: { var t = new Track(.06f); t.Beep(660, 0, .04f, .1f); return t.Done(1.4f); }
             }
         }
