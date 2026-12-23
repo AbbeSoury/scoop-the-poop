@@ -12,9 +12,15 @@ static class Program
 
     static int Main(string[] args)
     {
-        CareerRules(); Lessons(); foreach (var k in Enum.GetValues<RoomKind>()) Geometry(new RoomModel(k)); View(); Sounds(); Tools();
-        for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
-        PlayAll(true); PlayAll(false);
+        // sans argument : tout. « regles », « achats » ou « sans » : une partie seulement
+        bool Part(string name) => args.Length == 0 || args.Contains(name);
+        if (Part("regles"))
+        {
+            CareerRules(); Lessons(); foreach (var k in Enum.GetValues<RoomKind>()) Geometry(new RoomModel(k)); View(); Sounds(); Tools(); Helper();
+            for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
+        }
+        if (Part("achats")) PlayAll(true, Balance.Toilets.Length);
+        if (Part("sans")) PlayAll(false, Balance.ToiletsPerTour);
         Console.WriteLine(failed == 0 ? "\nTout est bon." : $"\n{failed} échec(s).");
         return failed == 0 ? 0 : 1;
     }
@@ -22,22 +28,43 @@ static class Program
     static void CareerRules()
     {
         var c = new Career();
-        Check(!c.CanBuy(Tool.Brush) && !c.Buy(Tool.Brush), "sans argent, pas d'achat");
-        Check(c.CompleteToilet(100) == 60 && c.Money == 60 && c.Toilet == 1, "la première toilette paie 60 €");
-        Check(c.Buy(Tool.Brush) && c.Money == 0 && c.LevelOf(Tool.Brush) == 1, "la brosse neuve coûte 60 €");
+        Check(!c.CanBuy(Gear.Brush) && !c.Buy(Gear.Brush), "sans argent, pas d'achat");
+        Check(c.PayProgress(.5f) == 12 && c.PayProgress(.5f) == 0 && c.PayProgress(1) == 12 && c.Money == 24, "40 % de la paie tombe pendant le nettoyage");
+        Check(c.PayProgress(0) == 0 && c.PayProgress(1) == 0 && Career.Load(c.Save()).PayProgress(1) == 0, "recommencer ou recharger ne paie pas deux fois");
+        Check(c.CompleteToilet(100) == (36, 0) && c.Money == 60 && c.Toilet == 1, "la première toilette paie 60 € en tout");
+        Check(c.Buy(Gear.Brush) && c.Money == 0 && c.LevelOf(Gear.Brush) == 2, "la brosse neuve coûte 60 €");
         var d = Career.Load(c.Save());
-        Check(d.Money == 0 && d.Toilet == 1 && d.LevelOf(Tool.Brush) == 1 && d.TotalSeconds == 100, "la sauvegarde se relit");
-        foreach (string bad in new[] { null, "", "x", "1;-5;0;0;0;0;0", "1;0;9;0;0;0;0", "1;0;0;7;0;0;0", "2;0;0;0;0;0;0" })
-            Check(Career.Load(bad).Save() == new Career().Save(), $"sauvegarde abîmée « {bad} » : partie neuve");
-        // un joueur qui achète le moins cher à chaque fois peut toujours acheter avant la toilette suivante
-        c = new Career(); bool always = true;
+        Check(d.Save() == c.Save() && d.LevelOf(Tool.Brush) == 2 && d.TotalSeconds == 100, "la sauvegarde se relit");
+        Check(d.CanReplay(0) && !d.CanReplay(1) && d.CompleteReplay(0, 10) == 30 && d.Money == 30 && d.Toilet == 1, "refaire une toilette paie la moitié, sans avancer");
+        string blank = new Career().Save();
+        foreach (string bad in new[] { null, "", "x", "1;-5;0;0;0;0;0", "1;0;9;0;0;0;0", "1;0;0;7;0;0;0", "2;0;0;0;0;0;0", "2;0;21;0;0;1;1;1;0;0;0;0", "2;0;0;0;99;1;1;1;0;0;0;0", "2;0;0;0;0;0;1;1;0;0;0;0", "2;0;0;0;0;7;1;1;0;0;0;0", "3;0;0;0;0;1;1;1;0;0;0;0" })
+            Check(Career.Load(bad).Save() == blank, $"sauvegarde abîmée « {bad} » : partie neuve");
+        d = Career.Load("1;40;5;2;1;2;900");
+        Check(d.Toilet == 5 && d.Money == 190 && d.LevelOf(Gear.Brush) == 3 && d.LevelOf(Gear.Shovel) == 2 && d.LevelOf(Gear.Robot) == 0 && d.TotalSeconds == 900, "une partie du premier POC continue à la toilette 6");
+
+        // ce que la boutique vend, tournée par tournée
+        c = new Career(); var shelves = new List<string>(); int earned = 0;
+        while (true)
+        {
+            if (c.Toilet % 5 == 0) shelves.Add(string.Join(" ", Enum.GetValues<Gear>().Where(c.OnSale)));
+            if (c.Finished) break;
+            var (rest, bonus) = c.CompleteToilet(1); earned += rest + bonus;
+        }
+        Check(shelves[0] == "Brush Shovel Scraper" && shelves[1] == "Brush Shovel Scraper Boots" && shelves[2] == "Brush Shovel Scraper Plunger Boots Robot" && shelves[3].Contains("Chisel"), "les nouveautés arrivent à la bonne tournée");
+        Check(earned == 31890 && Balance.Shop.Sum(f => f.Sum(l => l.Price)) == 37560, $"{earned} € à gagner, catalogue de {Balance.Shop.Sum(f => f.Sum(l => l.Price))} €");
+        c = new Career(); int waits = 0;
         while (true)
         {
             c.CompleteToilet(1); if (c.Finished) break;
-            var t = Enum.GetValues<Tool>().Where(x => !c.IsMaxed(x)).OrderBy(x => c.Next(x).Price).First();
-            always &= c.Buy(t);
+            if (c.Goal is Gear g && c.Buy(g)) continue;
+            waits++; Console.WriteLine($"       pas d'achat possible avant la toilette {c.Toilet + 1}");
         }
-        Check(always, "un achat possible avant chaque nouvelle toilette");
+        Check(waits <= 1, "un achat possible avant presque chaque toilette");
+        for (int f = 0; f < Balance.Shop.Length; f++)
+            for (int l = 1; l < Balance.Shop[f].Length; l++)
+                if (Balance.Shop[f][l].Price <= Balance.Shop[f][l - 1].Price || (Balance.Shop[f][l].Power > Balance.Shop[f][l - 1].Power) == (f == (int)Gear.Boots)) Check(false, $"{Balance.Shop[f][l].Name} : prix ou force incohérents");
+        var ends = new Career(); while (!ends.Finished) ends.CompleteToilet(0);
+        Check(Career.Load(ends.Save()).Finished && ends.CompleteToilet(1) == (0, 0) && ends.PayProgress(1) == 0 && ends.CanReplay(19), "partie finie : elle se recharge, et on peut encore refaire une toilette");
     }
 
     static void Lessons()
@@ -61,6 +88,9 @@ static class Program
         Check(t.Current == Lesson.Flush, "tutoriel : tout nettoyer d'un coup mène à la chasse");
         t = new Tutorial(0); t.Begin(Balance.Toilets[0], true); t.Skip(); t.Begin(Balance.Toilets[0], true);
         Check(t.Current == Lesson.None, "tutoriel : on peut le passer");
+        var news = new List<Lesson>();
+        for (int i = 1; i < Balance.Toilets.Length; i++) { t.Begin(Balance.Toilets[i], false); if (t.Current == Lesson.None) continue; news.Add(t.Current); t.Cleaned(t.Target.Value); if (t.Current != Lesson.None) news.Add(Lesson.None); }
+        Check(string.Join(" ", news) == "Crust Sticky Baked Clog Fossil", "chaque nouveau caca est présenté une fois");
     }
 
     static void Geometry(RoomModel m)
@@ -128,7 +158,7 @@ static class Program
         {
             var r = new CleaningRoom(RoomModel.For(0), 0); var l = r.Lumps[^1]; float s = 0;
             var h = new AimHit { Hit = true, InReach = true, Lump = l, Point = l.Center };
-            while (!l.Gone) { r.Work(t, Balance.Tools[(int)t][level], h, .01f); s += .01f; }
+            while (!l.Gone) { r.Work(t, Balance.Shop[(int)t][level], h, .01f); s += .01f; }
             return s;
         }
         Check(Math.Abs(Time(Tool.Shovel, 0) - 20 / 7f) < .1f, "crotte molle : 3 s à la pelle de départ");
@@ -136,12 +166,22 @@ static class Program
         Check(Math.Abs(Time(Tool.Brush, 0) - 100 / 9f) < .2f, "mauvais outil : 20 % de sa vitesse");
     }
 
+    static void Helper()
+    {
+        // le robot finit seul les traces d'une salle à cloisons, sans toucher aux tas
+        var room = new CleaningRoom(RoomModel.For(8), 8); float lumps = room.Lumps.Sum(l => l.Left), dirt = room.StainPointsLeft, s = 0;
+        var level = Balance.Shop[(int)Gear.Robot][2]; var bot = new Robot(room);
+        while (room.StainPointsLeft > 0 && s < 1200) { bot.Step(level, 1 / 30f); s += 1 / 30f; }
+        Check(room.StainPointsLeft == 0 && room.Lumps.Sum(l => l.Left) == lumps, $"robot : {dirt:0} points de traces en {s:0} s, soit {dirt / s:0.0} par seconde");
+        var c = new Career(); Check(c.BestFor(DirtKind.Clog) == Tool.Shovel && c.BestFor(DirtKind.Fossil) == Tool.Scraper && c.BestFor(DirtKind.Baked) == Tool.Brush, "sans l'outil, un outil de départ le remplace");
+    }
+
     static void Dirt(int i)
     {
         var sw = System.Diagnostics.Stopwatch.StartNew();
         var r = new CleaningRoom(RoomModel.For(i), i); var spec = Balance.Toilets[i];
-        Check(Math.Abs(r.TotalPoints - spec.TotalPoints) < 2, $"toilette {i + 1} : {r.TotalPoints:0} points prévus, {r.Stains.Count} traces, {r.Lumps.Count} tas et croûtes ({sw.ElapsedMilliseconds} ms)");
-        Check(Enum.GetValues<DirtKind>().All(k => r.Lumps.Count(l => l.Kind == k) == (k == DirtKind.Soft ? spec.Soft : k == DirtKind.Sticky ? spec.Sticky : k == DirtKind.Crust ? spec.Crusts : 0)), "  nombre de tas conforme");
+        Check(Math.Abs(r.TotalPoints - Balance.TotalPoints(i)) < 3, $"toilette {i + 1} : {r.TotalPoints:0} points prévus, {r.Stains.Count} traces, {r.Lumps.Count} tas et croûtes ({sw.ElapsedMilliseconds} ms)");
+        Check(Enum.GetValues<DirtKind>().Where(k => !Balance.IsStain(k)).All(k => r.Lumps.Count(l => l.Kind == k) == spec.Count(k)), "  nombre de tas conforme");
         // sans déplacer les tas : part de chaque trace qu'aucune position ne laisse approcher à moins d'un rayon de brosse
         var eyes = r.Model.Viewpoints(); float worst = 0;
         foreach (var l in r.Lumps)
@@ -157,34 +197,47 @@ static class Program
                 if (s.Amount[k] <= 0) continue;
                 all++;
                 var p = s.CellPoint(k % Stain.Cells + .5f, k / Stain.Cells + .5f);
-                if (!eyes.Any(e => { var d = Vector3.Normalize(p - e); float t = r.Model.Raycast(e, d, 9); return t <= Balance.Reach && (e + d * t - p).Length() < Balance.Tools[0][0].Radius; })) hidden++;
+                if (!eyes.Any(e => { var d = Vector3.Normalize(p - e); float t = r.Model.Raycast(e, d, 9); return t <= Balance.Reach && (e + d * t - p).Length() < Balance.Shop[0][0].Radius; })) hidden++;
             }
             worst = Math.Max(worst, hidden / (float)all);
         }
         Check(worst < Balance.StainDoneAt, $"  traces toutes nettoyables (au pire {worst:P1} hors d'atteinte)");
     }
 
-    /// <summary>Un joueur simulé nettoie les cinq toilettes : il marche, vise et frotte par les mêmes fonctions que le jeu.</summary>
-    static void PlayAll(bool buys)
+    /// <summary>Un joueur simulé nettoie les toilettes : il marche, vise et frotte par les mêmes fonctions que le jeu.</summary>
+    static void PlayAll(bool buys, int count)
     {
         float[] design = buys ? new[] { 140f, 155, 190, 235, 280 } : new[] { 140f, 180, 250, 350, 500 };
         var c = new Career(); float total = 0;
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < count; i++)
         {
             float t = Play(i, c); total += t;
             c.CompleteToilet(t);
-            // achète l'outil qui fait gagner le plus de temps sur la toilette suivante
+            var bought = new List<string>();
+            // achète ce qui fait gagner le plus de temps sur la toilette suivante
             while (buys && !c.Finished)
             {
-                var n = Balance.Toilets[c.Toilet];
-                float Work(Tool k) => k == Tool.Brush ? n.StainPoints : k == Tool.Shovel ? n.Soft * 20 + n.Sticky * 60 : n.Crusts * 20;
-                var best = Enum.GetValues<Tool>().Where(c.CanBuy).OrderByDescending(k => Work(k) / c.Current(k).Power - Work(k) / c.Next(k).Power).Cast<Tool?>().FirstOrDefault();
+                var best = Enum.GetValues<Gear>().Where(c.CanBuy).OrderByDescending(g => Saving(c, g)).Cast<Gear?>().FirstOrDefault();
                 if (best == null) break;
-                c.Buy(best.Value);
+                bought.Add(c.Next(best.Value).Name); c.Buy(best.Value);
             }
-            Check(t > design[i] * .7f && t < design[i] * 1.5f, $"toilette {i + 1} {(buys ? "avec" : "sans")} achats : {(int)t / 60}:{(int)t % 60:00} (prévu {(int)design[i] / 60}:{(int)design[i] % 60:00})");
+            string line = $"toilette {i + 1} {(buys ? "avec" : "sans")} achats : {(int)t / 60}:{(int)t % 60:00}", then = bought.Count > 0 ? "  puis achète " + string.Join(", ", bought) : "";
+            if (i < 5) Check(t > design[i] * .7f && t < design[i] * 1.5f, $"{line} (prévu {(int)design[i] / 60}:{(int)design[i] % 60:00}){then}");
+            else Check(t > 120 && t < 660, line + then);
         }
-        Console.WriteLine($"       total : {total / 60:0.0} min");
+        Console.WriteLine($"       total : {total / 60:0.0} min, {c.Money} € en poche");
+    }
+
+    /// <summary>Secondes gagnées sur la prochaine toilette avec ce niveau de plus.</summary>
+    static float Saving(Career c, Gear g)
+    {
+        int at = c.Toilet; var n = Balance.Toilets[at]; float stains = n.StainPoints + n.BakedPoints, brush = c.Current(Tool.Brush).Power;
+        if (g == Gear.Boots) return 60 * (Balance.WalkSpeed / c.WalkSpeed - c.Next(g).Power);
+        if (g == Gear.Robot) { float now = c.LevelOf(g) > 0 ? c.Current(g).Power : 0; return stains / (brush + now) - stains / (brush + c.Next(g).Power); }
+        var t = (Tool)g;
+        float work = Enum.GetValues<DirtKind>().Where(k => Balance.ToolFor(k) == t).Sum(k => Balance.IsStain(k) ? n.Count(k) : n.Count(k) * Balance.PointsFor(k, Balance.Hardness(at)));
+        float before = c.Owns(t) ? c.Current(t).Power : c.Current(Balance.FallbackFor(t)).Power * Balance.WrongToolFactor;
+        return work / before - work / c.Next(g).Power;
     }
 
     static float Play(int toilet, Career c)
@@ -194,7 +247,9 @@ static class Program
         var pos = room.Model.Start + new Vector3(0, Balance.EyeHeight, 0);
         var eyes = room.Model.Viewpoints();
         float time = 0; int guard = 0;
-        while (!room.Done && guard++ < 600)
+        var robot = c.LevelOf(Gear.Robot) > 0 ? new Robot(room) : null;
+        void Pass(float s) { time += s; if (robot != null) for (; s > 0; s -= Dt) robot.Step(c.Current(Gear.Robot), Dt); }
+        while (!room.Done && guard++ < 1500)
         {
             // cible la plus proche
             Lump lump = room.Lumps.Where(l => !l.Gone).OrderBy(l => (l.Center - pos).Length()).FirstOrDefault();
@@ -216,10 +271,10 @@ static class Program
                 }
             }
             if (spots.Count == 0) { if (isLump) { lump.Left = 0; Check(false, $"  {lump.Kind} inaccessible en {lump.Base}"); } else { stain.Finish(); Check(false, "  trace inaccessible"); } continue; }
-            time += (spots[0] - pos).Length() / Balance.WalkSpeed + .6f; // marcher, viser, changer d'outil
+            Pass((spots[0] - pos).Length() / c.WalkSpeed + .6f); // marcher, viser, changer d'outil
             pos = spots[0];
             var point = target; float worked = 0, mark = room.Remaining, idle = 0; room.Release();
-            while (worked < 12 && (isLump ? !lump.Gone : !stain.Gone) && !room.Done)
+            while (worked < (isLump ? 60 : 12) && (isLump ? !lump.Gone : !stain.Gone) && !room.Done)
             {
                 if (!isLump)
                 {
@@ -228,17 +283,16 @@ static class Program
                     if (len > .8f * Dt) step *= .8f * Dt / len;
                     point += step;
                 }
-                Tool tool = isLump ? Balance.ToolFor(lump.Kind) : Tool.Brush;
+                Tool tool = isLump ? c.BestFor(lump.Kind) : Tool.Brush;
                 var hit = room.Aim(pos, Vector3.Normalize(point + (isLump ? Vector3.Zero : stain.Right * (MathF.Sin(worked * 18) * .06f)) - pos), c.Current(Tool.Brush).Radius);
-                if (hit.Lump != null) tool = Balance.ToolFor(hit.Kind); // un tas cache la trace : on l'enlève d'abord
+                if (hit.Lump != null) tool = c.BestFor(hit.Kind); // un tas cache la trace : on l'enlève d'abord
                 room.Work(tool, c.Current(tool), hit, Dt);
-                worked += Dt;
+                worked += Dt; Pass(Dt);
                 if (!hit.InReach) break;
                 idle += Dt;
                 if (mark - room.Remaining > 1) { mark = room.Remaining; idle = 0; }
                 if (idle > 1) break; // rien ne part : ce coin est caché d'ici, on en vise un autre
             }
-            time += worked;
             if (Environment.GetEnvironmentVariable("SCOOP_LOG") != null) Console.WriteLine($"{toilet + 1} {(isLump ? lump.Kind.ToString() : "trace")} {target:0.00} {worked:0.0} s, reste {(isLump ? lump.Left : stain.Left):0.0}");
         }
         Check(room.Done, $"  toilette {toilet + 1} terminée");

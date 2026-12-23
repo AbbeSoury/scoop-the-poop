@@ -2,7 +2,7 @@ using System;
 
 namespace ScoopThePoop.Core
 {
-    public enum Lesson { None, Look, Walk, Scoop, TakeBrush, Scrub, Help, Finish, Flush, Crust, Sticky }
+    public enum Lesson { None, Look, Walk, Scoop, TakeBrush, Scrub, Help, Finish, Flush, Crust, Sticky, Baked, Clog, Fossil }
 
     /// <summary>Ce que le joueur vient de faire pendant une image.</summary>
     public struct PlayerInput
@@ -21,6 +21,7 @@ namespace ScoopThePoop.Core
     public sealed class Tutorial
     {
         static readonly Lesson[] Basics = { Lesson.Look, Lesson.Walk, Lesson.Scoop, Lesson.TakeBrush, Lesson.Scrub, Lesson.Help, Lesson.Finish, Lesson.Flush };
+        static readonly (Lesson lesson, DirtKind kind)[] News = { (Lesson.Crust, DirtKind.Crust), (Lesson.Sticky, DirtKind.Sticky), (Lesson.Baked, DirtKind.Baked), (Lesson.Clog, DirtKind.Clog), (Lesson.Fossil, DirtKind.Fossil) };
         Lesson[] plan = Array.Empty<Lesson>();
         int index;
         float amount;
@@ -32,6 +33,8 @@ namespace ScoopThePoop.Core
         public Lesson Current => index < plan.Length ? plan[index] : Lesson.None;
         public int Number => index + 1;
         public int Count => plan.Length;
+        /// <summary>La consigne présente un nouveau caca.</summary>
+        public bool IsNews => Current > Lesson.Flush;
         /// <summary>Avancement de la consigne en cours, de 0 à 1.</summary>
         public float Progress { get; private set; }
 
@@ -41,10 +44,11 @@ namespace ScoopThePoop.Core
         public void Begin(ToiletSpec spec, bool first)
         {
             index = 0; amount = 0; Progress = 0;
-            if (first && !Knows(Lesson.Flush)) plan = Basics;
-            else if (spec.Crusts > 0 && !Knows(Lesson.Crust)) plan = new[] { Lesson.Crust };
-            else if (spec.Sticky > 0 && !Knows(Lesson.Sticky)) plan = new[] { Lesson.Sticky };
-            else plan = Array.Empty<Lesson>();
+            if (first && !Knows(Lesson.Flush)) { plan = Basics; return; }
+            plan = Array.Empty<Lesson>();
+            // un seul caca nouveau à la fois ; le suivant attendra la prochaine toilette
+            foreach (var (lesson, kind) in News)
+                if (spec.Count(kind) > 0 && !Knows(lesson)) { plan = new[] { lesson }; return; }
         }
 
         public void Skip()
@@ -77,7 +81,7 @@ namespace ScoopThePoop.Core
 
         public void Cleaned(DirtKind kind)
         {
-            if (Current == Lesson.Scoop && kind == DirtKind.Soft || Current == Lesson.Crust && kind == DirtKind.Crust || Current == Lesson.Sticky && kind == DirtKind.Sticky) Next();
+            if (Current == Lesson.Scoop && kind == DirtKind.Soft || IsNews && Target == kind) Next();
         }
 
         /// <summary>La pièce est propre : il ne reste qu'à tirer la chasse.</summary>
@@ -93,9 +97,9 @@ namespace ScoopThePoop.Core
                 {
                     case Lesson.Scoop: return DirtKind.Soft;
                     case Lesson.TakeBrush: case Lesson.Scrub: return DirtKind.Stain;
-                    case Lesson.Crust: return DirtKind.Crust;
-                    case Lesson.Sticky: return DirtKind.Sticky;
-                    default: return null;
+                    default:
+                        foreach (var (lesson, kind) in News) if (lesson == Current) return kind;
+                        return null;
                 }
             }
         }
@@ -114,6 +118,9 @@ namespace ScoopThePoop.Core
                 case Lesson.Flush: return "Tout est propre. Vise le réservoir de la cuvette et clique pour tirer la chasse.";
                 case Lesson.Crust: return "Nouveau : la croûte sèche. Prends le grattoir (3) et garde le clic, sans bouger.";
                 case Lesson.Sticky: return "Nouveau : la crotte collante, trois fois plus longue. Une meilleure pelle aide beaucoup.";
+                case Lesson.Baked: return "Nouveau : la trace incrustée, sombre et luisante. À la brosse, trois fois plus longue.";
+                case Lesson.Clog: return "Nouveau : la cuvette est bouchée ! Prends la ventouse (4). Sans elle, la pelle y arrive très lentement.";
+                case Lesson.Fossil: return "Nouveau : la crotte fossile, dure comme la pierre. Prends le burin (5), ou le grattoir si tu es patient.";
                 default: return "";
             }
         }

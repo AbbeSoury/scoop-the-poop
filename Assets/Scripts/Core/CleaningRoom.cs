@@ -8,6 +8,7 @@ namespace ScoopThePoop.Core
     public sealed class Stain
     {
         public const int Cells = 64;
+        public readonly DirtKind Kind;
         public readonly PixelImage Image;
         public readonly float[] Amount = new float[Cells * Cells]; // 1 = sale, 0 = propre
         public readonly Vector3 Center, Right, Up, Normal;
@@ -19,9 +20,9 @@ namespace ScoopThePoop.Core
         /// <summary>Vrai quand la texture affichée n'est plus à jour.</summary>
         public bool Changed = true;
 
-        public Stain(PixelImage image, Vector3 center, Surface s, float size)
+        public Stain(DirtKind kind, PixelImage image, Vector3 center, Surface s, float size)
         {
-            Image = image; Center = center; Right = s.Right; Up = s.Up; Normal = s.Normal; Size = size;
+            Kind = kind; Image = image; Center = center; Right = s.Right; Up = s.Up; Normal = s.Normal; Size = size;
             for (int i = 0; i < Amount.Length; i++) Amount[i] = image.Rgba[i * 4 + 3] > 0 ? 1 : 0;
         }
 
@@ -86,8 +87,8 @@ namespace ScoopThePoop.Core
         public readonly float Total;
         public float Left;
         public bool Gone => Left <= 0;
-        public Lump(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed)
-        { Kind = kind; Base = at; Normal = normal; Radius = radius; Seed = seed; Total = Left = Balance.PointsFor(kind); }
+        public Lump(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed, float points)
+        { Kind = kind; Base = at; Normal = normal; Radius = radius; Seed = seed; Total = Left = points; }
 
         public Vector3 Center => Base + Normal * (Radius * (Kind == DirtKind.Crust ? .15f : .75f));
         public float HitRadius => Radius * 1.1f + .025f;
@@ -98,6 +99,8 @@ namespace ScoopThePoop.Core
             {
                 float l = Left / Total;
                 if (Kind == DirtKind.Crust) { float c = .8f + .2f * l; return new Vector3(c, .5f + .5f * l, c); }
+                if (Kind == DirtKind.Fossil) { float c = .55f + .45f * MathF.Ceiling(l * 5) / 5; return new Vector3(c, c, c); } // casse par morceaux
+                if (Kind == DirtKind.Clog) return new Vector3(.75f + .25f * l, .25f + .75f * l, .75f + .25f * l);
                 float k = .3f + .7f * l, w = k * (1.18f - .18f * l);
                 return new Vector3(w, k * (.55f + .45f * l), w);
             }
@@ -111,7 +114,7 @@ namespace ScoopThePoop.Core
         public float Distance;
         public Lump Lump;
         public Stain Stain;
-        public DirtKind Kind => Lump != null ? Lump.Kind : DirtKind.Stain;
+        public DirtKind Kind => Lump != null ? Lump.Kind : Stain != null ? Stain.Kind : DirtKind.Stain;
         public bool OnDirt => Lump != null || Stain != null;
         public float LeftRatio => Lump != null ? Lump.Left / Lump.Total : Stain != null ? Stain.Left / Stain.Total : 0;
     }
@@ -129,17 +132,25 @@ namespace ScoopThePoop.Core
         public event Action<Vector3, DirtKind> Cleaned;
 
         Vector3 last; bool hasLast; float speed;
+        readonly float hardness;
+        /// <summary>Angle minimal sous lequel on doit voir une trace : 0 = même de profil. La première tournée, validée, reste telle quelle.</summary>
+        readonly float facing;
 
         public CleaningRoom(RoomModel model, int toilet)
         {
             Model = model;
+            hardness = Balance.Hardness(toilet);
+            facing = Balance.TourOf(toilet) > 0 ? .15f : 0;
             var spec = Balance.Toilets[toilet];
             var rng = new Rng(97 * (toilet + 1));
             var eyes = model.Viewpoints();
-            PlaceLumps(DirtKind.Soft, spec.Soft, rng, eyes);
+            PlaceClogs(spec.Clogs, eyes);
+            PlaceLumps(DirtKind.Soft, spec.Soft, rng, eyes, Balance.TourOf(toilet) > 0);
             PlaceLumps(DirtKind.Sticky, spec.Sticky, rng, eyes);
+            PlaceLumps(DirtKind.Fossil, spec.Fossils, rng, eyes);
             PlaceCrusts(spec.Crusts, rng, eyes);
-            PlaceStains(spec.StainPoints, rng, eyes);
+            PlaceStains(DirtKind.Stain, spec.StainPoints, Balance.StainPointsPerSquareMeter * hardness, rng, eyes);
+            PlaceStains(DirtKind.Baked, spec.BakedPoints, Balance.BakedPointsPerSquareMeter * hardness, rng, eyes);
             foreach (var s in Stains) TotalPoints += s.Total;
             foreach (var l in Lumps) TotalPoints += l.Total;
         }
@@ -161,32 +172,51 @@ namespace ScoopThePoop.Core
         public bool Highlight => Progress >= Balance.HighlightAt;
         public bool Done => Progress >= Balance.DoneAt;
 
-        static bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
+        bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
         {
             // vu d'au moins trois places, sinon il faudrait chercher l'angle exact
             int seen = 0;
             foreach (var e in eyes)
-                if (Vector3.Dot(e - p, normal) > .05f && m.CanSee(e, p, Balance.Reach - .1f) && ++seen == 3) return true;
+                if (Vector3.Dot(e - p, normal) > facing * (e - p).Length() + .05f && m.CanSee(e, p, Balance.Reach - .1f) && ++seen == 3) return true;
             return false;
         }
 
         bool Crowded(Vector3 p, float r, float gap) { foreach (var l in Lumps) if ((l.Base - p).Length() < l.Radius + r + gap) return true; return false; }
 
-        void PlaceLumps(DirtKind kind, int count, Rng rng, List<Vector3> eyes)
+        void Add(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed) => Lumps.Add(new Lump(kind, at, normal, radius, seed, Balance.PointsFor(kind, hardness)));
+
+        /// <summary>Un bouchon par cuvette ou urinoir au plus.</summary>
+        void PlaceClogs(int count, List<Vector3> eyes)
+        {
+            foreach (var p in Model.Bowls)
+            {
+                var at = new Vector3(p.X, p.Y, p.Z);
+                if (Lumps.Count < count && Model.Exposure(eyes, at, Vector3.UnitY, p.W, false) >= Balance.MinExposure) Add(DirtKind.Clog, at, Vector3.UnitY, p.W, 300 + Lumps.Count);
+            }
+        }
+
+        bool Clogged(Vector3 p) { foreach (var l in Lumps) if (l.Kind == DirtKind.Clog && (l.Base - p).Length() < l.Radius) return true; return false; }
+
+        /// <summary>varied : laisse des places vides sur le mobilier, pour que la salle change d'une tournée à l'autre.</summary>
+        void PlaceLumps(DirtKind kind, int count, Rng rng, List<Vector3> eyes, bool varied = false)
         {
             int placed = 0;
             if (kind == DirtKind.Soft)
                 foreach (var p in Model.Perches)
-                    if (placed < count && Model.Exposure(eyes, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, false) >= Balance.MinExposure) { Lumps.Add(new Lump(kind, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, 1 + placed)); placed++; }
+                {
+                    var at = new Vector3(p.X, p.Y, p.Z);
+                    if (placed >= count || varied && rng.Next() < .4f || Clogged(at) || Model.Exposure(eyes, at, Vector3.UnitY, p.W, false) < Balance.MinExposure) continue;
+                    Add(kind, at, Vector3.UnitY, p.W, 1 + placed++);
+                }
             for (int tries = 0; placed < count && tries < 5000; tries++)
             {
-                float r = kind == DirtKind.Sticky ? rng.Range(.13f, .165f) : rng.Range(.085f, .14f);
+                float r = kind == DirtKind.Sticky ? rng.Range(.13f, .165f) : kind == DirtKind.Fossil ? rng.Range(.12f, .15f) : rng.Range(.085f, .14f);
                 // davantage de saleté près de la cuvette
                 float edge = .2f, near = Model.Back - (Model.Back - Model.Front) * .5f;
                 float z = rng.Range(rng.Next() < .6f ? near : Model.Front + edge, Model.Back - edge);
                 var p = new Vector3(rng.Range(-Model.HalfWidth + edge, Model.HalfWidth - edge), 0, z);
                 if (!Model.IsFree(p.X, p.Z, r + .03f) || Crowded(p, r, .03f) || Model.Exposure(eyes, p, Vector3.UnitY, r, false) < Balance.MinExposure) continue;
-                Lumps.Add(new Lump(kind, p, Vector3.UnitY, r, 6 + placed + (int)kind * 40));
+                Add(kind, p, Vector3.UnitY, r, 6 + placed + (int)kind * 40);
                 placed++;
             }
         }
@@ -209,31 +239,33 @@ namespace ScoopThePoop.Core
                 if (Crowded(p, r, .08f) || !s.Vertical && !Model.IsFree(p.X, p.Z, r + .02f)) continue;
                 // ni cachée par un meuble, ni prise dans un cadre de porte ou de miroir
                 if (Model.Exposure(eyes, p, s.Normal, r, true) < 1) continue;
-                Lumps.Add(new Lump(DirtKind.Crust, p, s.Normal, r, 200 + placed));
+                Add(DirtKind.Crust, p, s.Normal, r, 200 + placed);
                 placed++;
             }
         }
 
-        void PlaceStains(int points, Rng rng, List<Vector3> eyes)
+        /// <summary>density : points par mètre carré. Des traces d'environ un tiers de mètre carré chacune.</summary>
+        void PlaceStains(DirtKind kind, int points, float density, Rng rng, List<Vector3> eyes)
         {
-            int count = Math.Max(6, (int)MathF.Round(points / 36f));
-            float each = points / Balance.StainPointsPerSquareMeter / count, sum = 0;
+            if (points <= 0) return;
+            float target = points / density, sum = 0;
+            int count = Math.Max(kind == DirtKind.Baked ? 3 : 6, (int)MathF.Round(target / .36f)), first = Stains.Count;
+            float each = target / count;
             // quelques traces de plus si une partie est tombée hors d'atteinte
-            float target = points / Balance.StainPointsPerSquareMeter;
             for (int i = 0; i < count * 3 && sum < target * .95f; i++)
             {
                 Stain best = null; float bestGap = -9;
                 // on garde la place la plus dégagée parmi quelques essais
                 var s = PickSurface(rng);
-                var img = Look.Splat(1000 + i * 17 + points, s.Vertical);
+                var img = Look.Splat(1000 + i * 17 + points, s.Vertical, kind == DirtKind.Baked);
                 int covered = 0; for (int c = 3; c < img.Rgba.Length; c += 4) if (img.Rgba[c] > 0) covered++;
                 float size = MathF.Sqrt(each * rng.Range(.75f, 1.3f) * Stain.Cells * Stain.Cells / covered), half = Math.Min(size * .4f, Math.Min(s.Width, s.Height) * .5f);
                 for (int k = 0; k < 14; k++)
                 {
-                    Vector3 p = s.Point(rng.Range(half, s.Width - half), rng.Range(half, s.Height - half), .006f + .0007f * (i % 24));
+                    Vector3 p = s.Point(rng.Range(half, s.Width - half), rng.Range(half, s.Height - half), .006f + .0007f * ((first + i) % 24));
                     float gap = 9;
                     foreach (var o in Stains) if (o.Normal == s.Normal) gap = Math.Min(gap, (o.Center - p).Length() / (o.Size + size));
-                    if (gap > bestGap) { bestGap = gap; best = new Stain(img, p, s, size); }
+                    if (gap > bestGap) { bestGap = gap; best = new Stain(kind, img, p, s, size); }
                 }
                 Trim(best, s, eyes);
                 float cells = 0; foreach (float a in best.Amount) cells += a;
@@ -242,7 +274,7 @@ namespace ScoopThePoop.Core
                 sum += cells * best.CellArea;
             }
             // la saleté inaccessible a été retirée : on répartit les points prévus sur ce qui reste
-            foreach (var s in Stains) { s.PointsPerCell = points * s.CellArea / sum; s.Recount(); }
+            for (int i = first; i < Stains.Count; i++) { Stains[i].PointsPerCell = points * Stains[i].CellArea / sum; Stains[i].Recount(); }
         }
 
         /// <summary>Retire ce qui dépasse de la surface ou qu'aucune position du joueur ne permet d'atteindre.</summary>
@@ -298,7 +330,7 @@ namespace ScoopThePoop.Core
                 {
                     bool found = false;
                     s.Each(h.Point, h.Point, radius, _ => found = true);
-                    if (found) { h.Stain = s; break; }
+                    if (found && (h.Stain == null || s.Kind == DirtKind.Baked)) h.Stain = s; // l'incrustée est dessus
                 }
             return h;
         }
@@ -333,7 +365,8 @@ namespace ScoopThePoop.Core
 
         readonly List<(Stain s, int cell)> under = new List<(Stain, int)>();
 
-        void Scrub(Vector3 a, Vector3 b, float radius, float budget)
+        /// <summary>Frotte de a à b. Sert à la brosse du joueur et au robot.</summary>
+        public void Scrub(Vector3 a, Vector3 b, float radius, float budget)
         {
             for (int pass = 0; pass < 3 && budget > 1e-5f; pass++)
             {
@@ -344,13 +377,13 @@ namespace ScoopThePoop.Core
                 foreach (var (s, i) in under) budget -= s.Remove(i, share);
             }
             foreach (var s in Stains)
-                if (!s.Gone && s.Left <= s.Total * Balance.StainDoneAt) { s.Finish(); Cleaned?.Invoke(b, DirtKind.Stain); }
+                if (!s.Gone && s.Left <= s.Total * Balance.StainDoneAt) { s.Finish(); Cleaned?.Invoke(b, s.Kind); }
         }
 
         /// <summary>À 98 %, les dernières saletés s'effacent d'un coup.</summary>
         public void FinishAll()
         {
-            foreach (var s in Stains) if (!s.Gone) { s.Finish(); Cleaned?.Invoke(s.Center, DirtKind.Stain); }
+            foreach (var s in Stains) if (!s.Gone) { s.Finish(); Cleaned?.Invoke(s.Center, s.Kind); }
             foreach (var l in Lumps) if (!l.Gone) { l.Left = 0; Cleaned?.Invoke(l.Center, l.Kind); }
         }
     }

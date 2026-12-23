@@ -19,7 +19,8 @@ namespace ScoopThePoop
         readonly List<Transform> marks = new List<Transform>();
         readonly List<Bit> bits = new List<Bit>();
         readonly Stack<Transform>[] idle = { new Stack<Transform>(), new Stack<Transform>() };
-        readonly GameObject[,] tools = new GameObject[3, 3];
+        readonly GameObject[,] tools = new GameObject[5, 6];
+        readonly GameObject[] robots = new GameObject[3];
         Shader solid, stainShader, flat;
         Mesh bitMesh, markMesh;
         Material bitClean, bitPoop, markMat;
@@ -60,7 +61,7 @@ namespace ScoopThePoop
             if (!Look.Themed(s)) kind = RoomKind.Nook; // une seule version pour toutes les salles
             if (materials.TryGetValue((s, kind), out var m)) return m;
             m = new Material(solid) { mainTexture = Convert.Build(Look.Texture(s, kind)) };
-            m.SetFloat("_CanGlow", s == Skin.Soft || s == Skin.Sticky || s == Skin.Crust ? 1 : 0);
+            m.SetFloat("_CanGlow", s == Skin.Soft || s == Skin.Sticky || s == Skin.Crust || s == Skin.Clog || s == Skin.Fossil ? 1 : 0);
             return materials[(s, kind)] = m;
         }
 
@@ -108,8 +109,7 @@ namespace ScoopThePoop
             foreach (var l in r.Lumps)
             {
                 var mesh = Convert.Build(Look.Lump(l.Kind, l.Radius, l.Seed));
-                Skin skin = l.Kind == DirtKind.Soft ? Skin.Soft : l.Kind == DirtKind.Sticky ? Skin.Sticky : Skin.Crust;
-                var go = Add(Balance.DirtName(l.Kind), mesh, MaterialFor(skin), dirtRoot);
+                var go = Add(Balance.DirtName(l.Kind), mesh, MaterialFor(Look.SkinOf(l.Kind)), dirtRoot);
                 go.transform.position = l.Base.U();
                 go.transform.rotation = Quaternion.FromToRotation(Vector3.up, l.Normal.U());
                 lumps.Add(new LumpView { Data = l, Go = go, Mesh = mesh });
@@ -149,8 +149,28 @@ namespace ScoopThePoop
             if (shown != go) { if (shown != null) shown.SetActive(false); shown = go; }
             go.SetActive(visible);
             Vector3 p = eye + dir * Mathf.Clamp(distance - .02f, .45f, 1.1f);
-            if (working) p += new Vector3(Mathf.Sin(Time.time * 38) * .01f, Mathf.Cos(Time.time * 31) * .008f, 0);
+            // la ventouse pompe, le burin frappe, les autres outils tremblent
+            if (working && tool == Tool.Plunger) p -= dir * (.05f + .05f * Mathf.Sin(Time.time * 11));
+            else if (working && tool == Tool.Chisel) p -= dir * (.05f * Mathf.Repeat(Time.time * (level > 0 ? 12 : 4), 1));
+            else if (working) p += new Vector3(Mathf.Sin(Time.time * 38) * .01f, Mathf.Cos(Time.time * 31) * .008f, 0);
             hand.SetPositionAndRotation(p, Quaternion.LookRotation(dir));
+        }
+
+        /// <summary>Le robot qui frotte tout seul. robot : null pour le cacher.</summary>
+        public void ShowRobot(Robot robot, int level)
+        {
+            for (int i = 0; i < robots.Length; i++) if (robots[i] != null) robots[i].SetActive(robot != null && i == level);
+            if (robot == null) return;
+            if (robots[level] == null)
+            {
+                robots[level] = new GameObject("Robot " + (level + 1));
+                robots[level].transform.SetParent(transform, false);
+                foreach (var m in Look.RobotModel(level).Meshes) Add(m.Skin.ToString(), Convert.Build(m), MaterialFor(m.Skin), robots[level].transform);
+            }
+            Vector3 up = robot.Up.U(), at = robot.Position.U() + up * (Mathf.Sin(Time.time * 5) * .01f);
+            Quaternion turn = Quaternion.FromToRotation(Vector3.up, up) * Quaternion.Euler(0, Time.time * (robot.Working ? 420 : 60) % 360, 0);
+            robots[level].transform.SetPositionAndRotation(at, turn);
+            if (robot.Working && Random.value < Time.deltaTime * 5) Burst(at - up * .06f, 1, true);
         }
 
         /// <summary>Flèches au-dessus de ce qui reste. extra : repères en plus, pour la chasse d'eau ou le tutoriel.</summary>
@@ -178,7 +198,7 @@ namespace ScoopThePoop
         {
             Vector3? best = null;
             void Try(Vector3 p) { if (best == null || (p - from).sqrMagnitude < (best.Value - from).sqrMagnitude) best = p; }
-            if (kind == DirtKind.Stain) { foreach (var s in stains) if (!s.Data.Gone) Try(Dirtiest(s.Data)); }
+            if (Balance.IsStain(kind)) { foreach (var s in stains) if (!s.Data.Gone && s.Data.Kind == kind) Try(Dirtiest(s.Data)); }
             else foreach (var l in lumps) if (!l.Data.Gone && l.Data.Kind == kind) Try(l.Data.Center.U() + Vector3.up * (l.Data.Radius + .06f));
             return best;
         }

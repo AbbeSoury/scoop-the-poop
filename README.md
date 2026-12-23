@@ -1,6 +1,8 @@
 # Scoop the Poop
 
-Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : un tutoriel, cinq salles de plus en plus sales (petit coin, café, station-service, salle de sport, festival), quatre types de caca, trois outils à trois niveaux.
+Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : un tutoriel, vingt toilettes en quatre tournées de cinq salles (petit coin, café, station-service, salle de sport, festival), sept types de caca, cinq outils, des bottes et un robot.
+
+Pendant le nettoyage, 40 % de la paie tombe petit à petit ; le reste arrive avec la chasse, et chaque tournée finie donne une prime. En boutique, on peut aussi refaire une toilette pour la moitié de sa paie. La partie se sauvegarde toute seule entre deux toilettes.
 
 ## Lancer le jeu
 
@@ -20,18 +22,18 @@ Pour créer une version à partager : menu **Scoop the Poop > Créer le jeu pour
 |---|---|
 | Marcher | ZQSD, WASD ou flèches |
 | Nettoyer | clic gauche maintenu |
-| Changer d'outil | 1, 2, 3 ou molette |
+| Changer d'outil | 1 à 5 ou molette |
 | Montrer ce qui reste | F |
 | Passer le tutoriel | T |
 | Pause, réglage de la souris | Échap |
 
-La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la saleté. Un mauvais outil marche, à 20 % de sa vitesse. À 98 % de propreté, tire la chasse pour être payé.
+La brosse demande de frotter. Les autres outils demandent de rester sur la saleté. Un mauvais outil marche, à 20 % de sa vitesse. À 98 % de propreté, tire la chasse pour être payé.
 
 ## Où changer quoi
 
 | Pour changer | Fichier |
 |---|---|
-| Rythme, outils, prix, paies, contenu des toilettes | `Assets/Scripts/Core/Balance.cs` |
+| Rythme, outils, prix, paies, primes, contenu des toilettes | `Assets/Scripts/Core/Balance.cs` |
 | Couleurs, textures, formes des crottes et des outils | `Assets/Scripts/Core/Look.cs` |
 | Salles, mobilier et lumière | `Assets/Scripts/Core/RoomModel.cs` |
 | Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
@@ -42,7 +44,7 @@ La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la
 
 ## Vérifier les règles sans Unity
 
-Avec le SDK .NET 8 : `dotnet run -c Release --project Tests`. Un joueur simulé nettoie les cinq toilettes et ses temps sont comparés au game design.
+Avec le SDK .NET 8 : `dotnet run -c Release --project Tests`. Un joueur simulé nettoie les vingt toilettes en achetant ses outils, et ses temps sont contrôlés. Pour aller plus vite, ajoute `regles`, `achats` ou `sans` à la fin de la commande : une seule partie des contrôles tourne.
 
 ## Rendu
 

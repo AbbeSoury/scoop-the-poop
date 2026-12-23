@@ -38,7 +38,22 @@ namespace ScoopThePoop.Core
                 case Skin.Cabin: return 0x3C78C0;
                 case Skin.Sticky: return 0x4C5410;
                 case Skin.Crust: return 0xC0A070;
+                case Skin.Clog: return 0x5C3C1C;
+                case Skin.Fossil: return 0x9CA4AC;
                 default: return Poop;
+            }
+        }
+
+        /// <summary>Matière d'une saleté en volume.</summary>
+        public static Skin SkinOf(DirtKind k)
+        {
+            switch (k)
+            {
+                case DirtKind.Sticky: return Skin.Sticky;
+                case DirtKind.Crust: return Skin.Crust;
+                case DirtKind.Clog: return Skin.Clog;
+                case DirtKind.Fossil: return Skin.Fossil;
+                default: return Skin.Soft;
             }
         }
 
@@ -122,6 +137,8 @@ namespace ScoopThePoop.Core
                 case Skin.Slippery: return Slippery();
                 case Skin.Sticky: return Worn(Color(s), 41, 220, new[] { 0x1C2004, 0x98A030, 0x7A3A0C });
                 case Skin.Crust: return Worn(Color(s), 43, 420, new[] { 0x58381C, 0xF0E0B0, 0x7C5830 }, .7f);
+                case Skin.Clog: return Soaked();
+                case Skin.Fossil: return Cracked();
                 default: return Worn(Color(s), 7 * (int)s + 3, 160, new[] { 0x000000, 0xFFFFFF, 0x402008 });
             }
         }
@@ -131,6 +148,26 @@ namespace ScoopThePoop.Core
             var p = new PixelImage(32, 32);
             p.Fill(color);
             p.Speckle(new Rng(seed), n, specks, alpha);
+            return p;
+        }
+
+        static PixelImage Soaked()
+        {
+            // des lambeaux de papier pris dans la masse
+            var p = new PixelImage(32, 32);
+            var r = new Rng(48);
+            p.Fill(Color(Skin.Clog));
+            for (int i = 0; i < 9; i++) { int x = r.Int(26), y = r.Int(26), w = 3 + r.Int(5), h = 2 + r.Int(4); p.Rect(x, y - 1, w, h, 0x2C1806); p.Rect(x, y, w, h, i % 3 == 0 ? 0xC8B890 : 0xE8E0CC); }
+            p.Speckle(r, 220, new[] { 0x1C0C04, 0x8C6030, 0x5C6C28 }, .45f);
+            return p;
+        }
+
+        static PixelImage Cracked()
+        {
+            var p = Worn(Color(Skin.Fossil), 61, 260, new[] { 0x5C646C, 0xD0D8DC, 0x7C7060 }, .5f);
+            var r = new Rng(62);
+            for (int i = 0; i < 7; i++)
+                for (int x = r.Int(32), y = r.Int(32), side = r.Int(2) * 2 - 1, k = 0; k < 14; k++) { p.Set(x & 31, y & 31, 0x2C3038); if (r.Next() < .6f) x += side; else y++; }
             return p;
         }
 
@@ -175,8 +212,8 @@ namespace ScoopThePoop.Core
             return p;
         }
 
-        /// <summary>Éclaboussure : une grosse tache, des gouttes autour, des coulures si elle est au mur.</summary>
-        public static PixelImage Splat(int seed, bool drips)
+        /// <summary>Éclaboussure : une grosse tache, des gouttes autour, des coulures si elle est au mur. baked : incrustée, plus sombre et luisante.</summary>
+        public static PixelImage Splat(int seed, bool drips, bool baked = false)
         {
             const int S = Stain.Cells;
             var p = new PixelImage(S, S);
@@ -202,9 +239,11 @@ namespace ScoopThePoop.Core
                     float x = .32f + r.Next() * .36f, l = .14f + r.Next() * .3f;
                     for (int k = 0; k < 24; k++) B(x, cy + .08f + l * k / 24, .019f + (k > 20 ? .009f : 0), .019f);
                 }
-            foreach (var b in blobs) p.Ellipse(b.X, b.Y, b.Z + 1.4f, b.W + 1.4f, PoopDark);
-            foreach (var b in blobs) p.Ellipse(b.X, b.Y, b.Z, b.W, Poop);
-            foreach (var b in blobs) if (b.Z > 2.4f) p.Ellipse(b.X - 1.2f, b.Y + 1.2f, b.Z * .5f, b.W * .5f, PoopLight);
+            foreach (var b in blobs) p.Ellipse(b.X, b.Y, b.Z + 1.4f, b.W + 1.4f, baked ? 0x080408 : PoopDark);
+            foreach (var b in blobs) p.Ellipse(b.X, b.Y, b.Z, b.W, baked ? 0x34180C : Poop);
+            foreach (var b in blobs) if (b.Z > 2.4f) p.Ellipse(b.X - 1.2f, b.Y + 1.2f, b.Z * .5f, b.W * .5f, baked ? 0x5C2C14 : PoopLight);
+            if (baked) // reflets de vernis
+                foreach (var b in blobs) if (b.Z > 3.2f) { p.Rect((int)(b.X - b.Z * .45f), (int)(b.Y + b.W * .4f), 3, 1, 0xF0E0D0); p.Rect((int)(b.X - b.Z * .45f), (int)(b.Y + b.W * .4f) - 1, 1, 1, 0xF0E0D0); }
             p.Rect((int)(S * .42f), (int)(S * (1 - cy + .07f)), 4, 2, 0xFFD890);
             return p;
         }
@@ -224,17 +263,44 @@ namespace ScoopThePoop.Core
                 }
                 return s.Meshes[0];
             }
-            Skin skin = kind == DirtKind.Sticky ? Skin.Sticky : Skin.Soft;
+            if (kind == DirtKind.Clog)
+            {
+                // un gros paquet, du papier trempé qui dépasse
+                s.Lathe(Skin.Clog, Shapes.At(0, 0, 0, 0, rng.Next() * 6f), r * 1.15f, 0, r * 1.25f, r * .45f, r * .8f, r * .95f, 0, r * 1.1f);
+                for (int i = 0; i < 5; i++)
+                {
+                    float a = i * 1.26f + rng.Next(), k = r * rng.Range(.3f, .45f), d = r * rng.Range(.35f, .7f);
+                    s.Sphere(Skin.Clog, k, Shapes.At(MathF.Cos(a) * d, r * rng.Range(.75f, 1.05f), MathF.Sin(a) * d, 0, a), 3);
+                }
+                return s.Meshes[0];
+            }
+            Skin skin = SkinOf(kind);
             float squash = kind == DirtKind.Sticky ? .72f : 1f;
             s.Tube(skin, t =>
             {
                 float k = MathF.Pow(1 - t, .8f), a = t * 6.283f * 3.1f + seed, q = r * .72f * k;
                 float e = Math.Max(0, 1 - Math.Min(t, 1 - t) / .06f), cap = MathF.Sqrt(Math.Max(0, 1 - e * e));
                 return new Vector4(MathF.Cos(a) * q, (r * .3f + t * r * 1.45f) * squash, MathF.Sin(a) * q, r * (.4f * k + .05f) * Math.Min(1, cap + .02f));
-            }, 26, 6, Matrix4x4.Identity);
+            }, kind == DirtKind.Fossil ? 15 : 26, kind == DirtKind.Fossil ? 4 : 6, Matrix4x4.Identity);
+            if (kind == DirtKind.Fossil) // éclats tombés autour
+                for (int i = 0; i < 4; i++) { float a = i * 1.57f + rng.Next(), k = r * rng.Range(.14f, .24f); s.Box(skin, k, k * .7f, k, Shapes.At(MathF.Cos(a) * r * 1.05f, k * .3f, MathF.Sin(a) * r * 1.05f, 0, a)); }
             if (kind == DirtKind.Sticky) // flaque gluante autour du tas
                 s.Lathe(skin, Shapes.At(0, 0, 0, 0, rng.Next() * 6f, 0, 1, 1, .85f), r * 1.35f, 0, r * 1.2f, r * .12f, 0, r * .16f);
             return s.Meshes[0];
+        }
+
+        /// <summary>Le robot : une soucoupe à brosses, posée à l'origine, le haut vers +Y.</summary>
+        public static Shapes RobotModel(int level)
+        {
+            var s = new Shapes(8);
+            Skin body = level == 0 ? Skin.Blue : level == 1 ? Skin.Yellow : Skin.Glove;
+            float r = .1f + level * .015f;
+            s.Lathe(body, Matrix4x4.Identity, 0, 0, r * .8f, 0, r, .03f, r * .75f, .07f, 0, .085f);
+            s.Sphere(Skin.Glass, .035f, Shapes.At(0, .085f, 0));
+            s.Sphere(Skin.Dark, .012f, Shapes.At(0, .1f, .03f), 3);
+            for (int i = 0; i < 6; i++) { float a = i * 1.047f; s.Box(Skin.Bristle, .03f, .05f, .03f, Shapes.At(MathF.Cos(a) * r * .6f, -.025f, MathF.Sin(a) * r * .6f)); }
+            for (int i = 0; i <= level; i++) { float x = (i - level / 2f) * .05f; s.Cylinder(Skin.Metal, .004f, .004f, .07f, Shapes.At(x, .11f, -.03f)); s.Sphere(Skin.Glove, .01f, Shapes.At(x, .15f, -.03f), 3); }
+            return s;
         }
 
         /// <summary>Outil tenu par la main gantée. L'origine est le point de contact, le joueur est du côté -Z.</summary>
@@ -242,26 +308,52 @@ namespace ScoopThePoop.Core
         {
             var s = new Shapes(6);
             Matrix4x4 At(float x, float y, float z, float rx = 0, float ry = 0, float rz = 0) => Shapes.At(x, y, z, rx, ry, rz);
-            float w = 1f + level * .3f;
-            Skin body = level == 0 ? Skin.Rust : level == 1 ? Skin.Blue : Skin.Yellow;
+            float w = level < 3 ? 1f + level * .3f : 1.6f + (level - 2) * .12f; // plus gros à chaque niveau, sans boucher la vue
+            Skin[] paints = { Skin.Rust, Skin.Blue, Skin.Yellow, Skin.Metal, Skin.Glove, Skin.Paper };
+            Skin body = paints[level];
             s.Group = Matrix4x4.CreateScale(1.55f, 1.55f, 1.1f);
             if (tool == Tool.Brush)
             {
                 s.Box(body, .13f * w, .045f * w, .03f, At(0, .04f, .06f));
-                for (int i = 0; i < 5; i++) s.Box(level == 2 ? Skin.Dark : Skin.Bristle, .022f * w, .085f * w, .05f, At((-.056f + i * .028f) * w, .04f, .022f));
+                Skin[] hair = { Skin.Bristle, Skin.Bristle, Skin.Dark, Skin.Blue, Skin.Dark, Skin.Glass };
+                for (int i = 0; i < 5; i++) s.Box(hair[level], .022f * w, .085f * w, .05f, At((-.056f + i * .028f) * w, .04f, .022f));
                 s.Box(body, .03f, .04f, .1f, At(0, .02f, .1f));
+                if (level > 3) for (int i = -1; i < 2; i += 2) s.Cylinder(level == 4 ? Skin.Metal : Skin.Glove, .02f, .02f, .06f, At(i * .05f, .085f, .085f, 1.57f)); // moteurs
             }
             else if (tool == Tool.Shovel)
             {
+                if (level > 2) w = 1.3f + (level - 3) * .06f; // au-delà, la pelle cacherait la crotte
                 s.Box(body, .16f * w, .13f * w, .012f, At(0, .0f, .02f, .35f));
                 s.Box(body, .012f, .13f * w, .045f, At(-.08f * w, .0f, .04f, .35f)); s.Box(body, .012f, .13f * w, .045f, At(.08f * w, .0f, .04f, .35f));
                 s.Cylinder(Skin.Metal, .012f, .012f, .14f, At(0, 0, .09f, 1.2f));
                 if (level == 2) for (int i = 0; i < 4; i++) s.Cylinder(Skin.Metal, .024f, .024f, .008f, At(0, 0, .055f + i * .016f, 1.57f));
+                if (level == 4) for (int i = 0; i < 3; i++) s.Box(Skin.Yellow, .2f, .01f, .006f, At(0, -.06f + i * .055f, .032f - i * .018f, .35f)); // résistances
+                if (level == 5) for (int i = -1; i < 2; i += 2) s.Cylinder(Skin.Glove, .018f, .03f, .09f, At(i * .075f, .02f, .09f, -1.57f)); // réacteurs
             }
-            else if (level < 2)
+            else if (tool == Tool.Plunger)
+            {
+                s.Lathe(level == 0 ? Skin.Rust : Skin.Blue, At(0, 0, 0, 1.57f), 0, .015f, .07f, 0, .066f, .035f, .03f, .06f, 0, .066f);
+                s.Cylinder(level == 0 ? Skin.Wood : Skin.Metal, .012f, .012f, .2f, At(0, 0, .15f, 1.57f));
+                if (level > 0) { s.Cylinder(Skin.Yellow, .03f, .03f, .07f, At(0, 0, .11f, 1.57f)); s.Box(Skin.Dark, .1f, .018f, .018f, At(0, 0, .2f)); }
+            }
+            else if (tool == Tool.Chisel)
+            {
+                if (level == 0)
+                {
+                    // penché vers le haut pour dépasser du gant
+                    s.Cylinder(Skin.Metal, .013f, .006f, .1f, At(0, .041f, .028f, .6f)); s.Cylinder(Skin.Wood, .022f, .018f, .07f, At(0, .11f, .075f, .6f)); s.Cylinder(Skin.Metal, .026f, .026f, .012f, At(0, .144f, .098f, .6f));
+                }
+                else { s.Cylinder(Skin.Metal, .016f, .004f, .1f, At(0, 0, .05f, 1.57f)); s.Box(Skin.Yellow, .075f, .08f, .1f, At(0, .005f, .14f)); s.Box(Skin.Dark, .16f, .02f, .02f, At(0, .03f, .17f)); s.Cylinder(Skin.Dark, .024f, .024f, .02f, At(0, 0, .085f, 1.57f)); }
+            }
+            else if (level != 2)
             {
                 s.Box(level == 0 ? Skin.Rust : Skin.Metal, .11f * w, .1f, .008f, At(0, .06f, .03f, .35f));
-                s.Box(level == 0 ? Skin.Dark : Skin.Blue, .035f, .035f, .11f, At(0, 0, .08f));
+                s.Box(level == 0 ? Skin.Dark : level == 1 ? Skin.Blue : body == Skin.Metal ? Skin.Wood : body, .035f, .035f, .11f, At(0, 0, .08f));
+                if (level > 3)
+                {
+                    s.Box(body, .1f, .06f, .05f, At(0, .045f, .07f)); // moteur de la ponceuse
+                    s.Cylinder(Skin.Dark, .024f, .024f, .02f, At(0, .045f, .1f, 1.57f));
+                }
             }
             else
             {

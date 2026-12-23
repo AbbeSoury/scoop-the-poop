@@ -25,7 +25,10 @@ namespace ScoopThePoop.Core
         const float Thick = .06f; // épaisseur des cloisons
 
         public readonly RoomKind Kind;
-        public string Name, Idea;
+        static readonly string[] names = { "Le petit coin", "Le café du coin", "La station-service", "La salle de sport", "Le festival" };
+        public static string NameOf(int toilet) => names[toilet % names.Length];
+        public string Name => names[(int)Kind];
+        public string Idea;
         public readonly float HalfWidth, Back, Front, Height;
         public Vector3 Start;
         public float StartYaw;
@@ -35,6 +38,8 @@ namespace ScoopThePoop.Core
         public readonly List<Vector4> Obstacles = new List<Vector4>();
         /// <summary>Endroits où une crotte tient sur le mobilier : position et rayon.</summary>
         public readonly List<Vector4> Perches = new List<Vector4>();
+        /// <summary>Fonds de cuvette et d'urinoir qui peuvent se boucher : position et rayon.</summary>
+        public readonly List<Vector4> Bowls = new List<Vector4>();
         /// <summary>Boutons de chasse d'eau, un par cuvette. N'importe lequel termine le chantier.</summary>
         public readonly List<Vector3> FlushButtons = new List<Vector3>();
         /// <summary>Cabines dont la propreté s'affiche à part : x min, z min, x max, z max.</summary>
@@ -50,7 +55,7 @@ namespace ScoopThePoop.Core
         readonly Shapes s = new Shapes();
         const float Pi2 = MathF.PI / 2;
 
-        public static RoomModel For(int toilet) => new RoomModel((RoomKind)(toilet % 5));
+        public static RoomModel For(int toilet) => new RoomModel((RoomKind)(toilet % names.Length));
 
         public RoomModel(RoomKind kind)
         {
@@ -69,7 +74,7 @@ namespace ScoopThePoop.Core
         // ---------- les cinq salles ----------
         void Nook()
         {
-            Name = "Le petit coin"; Idea = "";
+            Idea = "";
             LampA = new Vector3(.2f, 2.3f, .15f); LampB = new Vector3(0, 2.4f, -1.9f);
             Start = new Vector3(.2f, 0, -1.3f);
             Shell(5, 4, 3, 3, 1.5f);
@@ -85,7 +90,7 @@ namespace ScoopThePoop.Core
 
         void Cafe()
         {
-            Name = "Le café du coin"; Idea = "Un long couloir : regarde bien les murs";
+            Idea = "Un long couloir : regarde bien les murs";
             LampA = new Vector3(0, 2.2f, 1.5f); LampB = new Vector3(0, 2.2f, -1.6f); LampColor = 0xFFC070; LampPowerB = 8f;
             Start = new Vector3(0, 0, -2.6f);
             Shell(2, 1, 3.5f, 3.5f, 0);
@@ -114,7 +119,7 @@ namespace ScoopThePoop.Core
 
         void Station()
         {
-            Name = "La station-service"; Idea = "Un grand sol à parcourir, et trois urinoirs";
+            Idea = "Un grand sol à parcourir, et trois urinoirs";
             LampA = new Vector3(-1f, 2.6f, 1f); LampB = new Vector3(1f, 2.6f, -1.2f); LampColor = 0xC8F0FF; LampPower = 10; LampPowerB = 9; LampRange = 8; FogStart = 4; FogEnd = 11; Flicker = true;
             Start = new Vector3(0, 0, -1.8f);
             Shell(12, 2, 2, 2, 2);
@@ -140,7 +145,7 @@ namespace ScoopThePoop.Core
 
         void Gym()
         {
-            Name = "La salle de sport"; Idea = "Trois cabines : n'en oublie aucune";
+            Idea = "Trois cabines : n'en oublie aucune";
             LampA = new Vector3(-1.4f, 2.5f, .9f); LampB = new Vector3(1.9f, 2.5f, -.6f); LampColor = 0xF4F8FF; LampPower = 11; LampPowerB = 11; LampRange = 9; FogStart = 4.5f; FogEnd = 12;
             Start = new Vector3(2.4f, 0, -1.7f); StartYaw = -35;
             Shell(5, 2, .7f, .7f, .6f);
@@ -180,7 +185,7 @@ namespace ScoopThePoop.Core
 
         void Festival()
         {
-            Name = "Le festival"; Idea = "Des cabines minuscules, des cacas partout";
+            Idea = "Des cabines minuscules, des cacas partout";
             LampA = new Vector3(-2.2f, 2.9f, .2f); LampB = new Vector3(2.2f, 2.9f, .2f); LampColor = 0xFFC8E0; LampPower = 14; LampPowerB = 14; LampRange = 9; Ambient = 1.9f; FogStart = 4.5f; FogEnd = 14;
             Start = new Vector3(0, 0, -1.7f);
             Shell(6, .6f, .4f, .4f, .4f);
@@ -258,6 +263,7 @@ namespace ScoopThePoop.Core
             Obstacles.Add(new Vector4(Math.Min(a.X, b.X), Math.Min(a.Z, b.Z), Math.Max(a.X, b.X), Math.Max(a.Z, b.Z)));
         }
 
+        void Bowl(float x, float y, float z, float r) { var p = W(x, y, z); Bowls.Add(new Vector4(p.X, p.Y, p.Z, r)); }
         void Perch(float x, float y, float z, float r) { var p = W(x, y, z); Perches.Add(new Vector4(p.X, p.Y, p.Z, r)); }
 
         /// <summary>Sol, plafond et quatre murs, avec le poids de chacun pour recevoir des traces.</summary>
@@ -327,7 +333,7 @@ namespace ScoopThePoop.Core
             Vector3 a = W(-.3f, .4f, 0), b = W(.3f, .95f, .3f);
             tanks.Add((Vector3.Min(a, b), Vector3.Max(a, b)));
             FlushButtons.Add(W(0, .88f, .12f));
-            Perch(0, .31f, C + .03f, .13f); Perch(.14f, .857f, .13f, .075f); Perch(.14f, .445f, .86f, .06f);
+            Bowl(0, .31f, C + .03f, .14f); Perch(0, .31f, C + .03f, .13f); Perch(.14f, .857f, .13f, .075f); Perch(.14f, .445f, .86f, .06f);
         }
 
         void Sink(Side side, float along, bool mirror)
@@ -355,7 +361,7 @@ namespace ScoopThePoop.Core
             s.Box(Skin.Water, .29f, .01f, .22f, L(0, .495f, .2f));
             s.Cylinder(Skin.Metal, .018f, .018f, .3f, L(0, 1.3f, .04f)); s.Box(Skin.Metal, .06f, .06f, .05f, L(0, 1.24f, .08f));
             Solid(-.21f, .21f, 0, .38f);
-            Perch(0, .5f, .21f, .09f);
+            Bowl(0, .5f, .2f, .1f); Perch(0, .5f, .21f, .09f);
             s.NewObject();
         }
 
