@@ -2,7 +2,7 @@
 
 Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : un tutoriel, vingt toilettes en quatre tournées de cinq salles (petit coin, café, station-service, salle de sport, festival), sept types de caca, cinq outils, des bottes et un robot.
 
-Pendant le nettoyage, 40 % de la paie tombe petit à petit ; le reste arrive avec la chasse, et chaque tournée finie donne une prime. En boutique, on peut aussi refaire une toilette pour la moitié de sa paie. La partie se sauvegarde toute seule entre deux toilettes.
+Pendant le nettoyage, 40 % de la paie tombe petit à petit ; le reste arrive avec la chasse, et chaque tournée finie donne une prime. En boutique, on peut aussi refaire une toilette pour la moitié de sa paie. À partir de la troisième toilette, on choisit un contrat : le normal, ou l'un des deux spéciaux tirés au sort parmi six, plus durs et mieux payés. La partie se sauvegarde toute seule entre deux toilettes.
 
 ## Lancer le jeu
 
@@ -34,6 +34,7 @@ La brosse demande de frotter. Les autres outils demandent de rester sur la salet
 | Pour changer | Fichier |
 |---|---|
 | Rythme, outils, prix, paies, primes, contenu des toilettes | `Assets/Scripts/Core/Balance.cs` |
+| Contrats : contraintes et bonus | `Assets/Scripts/Core/Contract.cs` |
 | Couleurs, textures, formes des crottes et des outils | `Assets/Scripts/Core/Look.cs` |
 | Salles, mobilier et lumière | `Assets/Scripts/Core/RoomModel.cs` |
 | Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
@@ -44,7 +45,7 @@ La brosse demande de frotter. Les autres outils demandent de rester sur la salet
 
 ## Vérifier les règles sans Unity
 
-Avec le SDK .NET 8 : `dotnet run -c Release --project Tests`. Un joueur simulé nettoie les vingt toilettes en achetant ses outils, et ses temps sont contrôlés. Pour aller plus vite, ajoute `regles`, `achats` ou `sans` à la fin de la commande : une seule partie des contrôles tourne.
+Avec le SDK .NET 8 : `dotnet run -c Release --project Tests`. Un joueur simulé nettoie les vingt toilettes en achetant ses outils, et ses temps sont contrôlés. Pour aller plus vite, ajoute `regles`, `achats` ou un nom de contrat comme `Concrete` à la fin de la commande : une seule partie des contrôles tourne.
 
 ## Rendu
 

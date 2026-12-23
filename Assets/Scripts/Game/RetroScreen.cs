@@ -14,6 +14,7 @@ namespace ScoopThePoop
         RenderTexture target;
         RawImage image;
         RoomModel room;
+        float dim = 1; // part de lumière qui reste, pendant une panne de courant
 
         void Awake()
         {
@@ -43,14 +44,22 @@ namespace ScoopThePoop
         }
 
         /// <summary>Prend la lumière et le brouillard de cette salle.</summary>
-        public void Light(RoomModel m)
+        public void Light(RoomModel m, bool blackout)
         {
             room = m;
-            Shader.SetGlobalVector("_ScoopSky", Convert.Linear(Look.Sky, m.Ambient));
-            Shader.SetGlobalVector("_ScoopGround", Convert.Linear(Look.Ground, m.Ambient));
-            Shader.SetGlobalVector("_ScoopFogColor", Convert.Linear(Look.FogColor, 1));
+            dim = blackout ? Contracts.DarkLight : 1;
+            Shader.SetGlobalVector("_ScoopSky", Convert.Linear(Look.Sky, m.Ambient * dim));
+            Shader.SetGlobalVector("_ScoopGround", Convert.Linear(Look.Ground, m.Ambient * dim));
+            Shader.SetGlobalVector("_ScoopFogColor", Convert.Linear(Look.FogColor, dim));
             Shader.SetGlobalVector("_ScoopLamp", Convert.Linear(m.LampColor, 1, m.LampRange));
             Shader.SetGlobalVector("_ScoopFog", new Vector4(m.FogStart, m.FogEnd, Look.Exposure, Look.LampDecay));
+        }
+
+        /// <summary>Lampe torche tenue par le joueur, allumée seulement pendant une panne.</summary>
+        public void Torch(Vector3 at, Vector3 dir)
+        {
+            Shader.SetGlobalVector("_ScoopTorch", new Vector4(at.x, at.y, at.z, dim < 1 ? Contracts.TorchPower : 0));
+            Shader.SetGlobalVector("_ScoopTorchDir", new Vector4(dir.x, dir.y, dir.z, Contracts.TorchRange));
         }
 
         void Resize()
@@ -70,10 +79,10 @@ namespace ScoopThePoop
             Resize();
             if (room == null) return;
             // le néon faiblit par instants
-            float a = room.LampPower * (Mathf.FloorToInt(Time.time * 7) % (room.Flicker ? 19 : 41) == 0 ? .7f : 1);
+            float a = room.LampPower * dim * (Mathf.FloorToInt(Time.time * 7) % (room.Flicker ? 19 : 41) == 0 ? .7f : 1);
             Vector3 p = room.LampA.U(), q = room.LampB.U();
             Shader.SetGlobalVector("_ScoopLampA", new Vector4(p.x, p.y, p.z, a));
-            Shader.SetGlobalVector("_ScoopLampB", new Vector4(q.x, q.y, q.z, room.LampPowerB));
+            Shader.SetGlobalVector("_ScoopLampB", new Vector4(q.x, q.y, q.z, room.LampPowerB * dim));
         }
 
         void OnDestroy() { if (target != null) target.Release(); }

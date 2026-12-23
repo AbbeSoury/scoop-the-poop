@@ -9,6 +9,7 @@ float4 _ScoopLamp;                                // rgb linéaire, a = portée
 float4 _ScoopLampA, _ScoopLampB;                  // xyz = position, w = puissance
 float4 _ScoopFog;                                 // x = début, y = fin, z = exposition, w = décroissance des lampes
 float4 _ScoopRes;                                 // xy = demi-résolution de l'image
+float4 _ScoopTorch, _ScoopTorchDir;               // xyz = position, w = puissance ; xyz = direction, w = portée
 float _ScoopGlow;                                 // 0 à 1, clignotement des saletés restantes
 
 struct ScoopIn { float4 vertex : POSITION; float3 normal : NORMAL; float2 uv : TEXCOORD0; };
@@ -37,12 +38,23 @@ float ScoopLampAt(float4 lamp, float3 world, float3 n)
     return max(dot(n, d / r), 0.0) * pow(max(r, 0.3), -_ScoopFog.w) * k * k * lamp.w;
 }
 
+// Faisceau large et presque égal, pour que la saleté y soit aussi lisible qu'en plein jour.
+float ScoopTorchAt(float3 world, float3 n)
+{
+    float3 d = _ScoopTorch.xyz - world;
+    float r = max(length(d), 0.001);
+    float beam = smoothstep(0.86, 0.93, dot(-d / r, _ScoopTorchDir.xyz));
+    float k = saturate(1.0 - pow(r / _ScoopTorchDir.w, 4.0));
+    return beam * k * (0.45 + 0.55 * max(dot(n, d / r), 0.0)) * _ScoopTorch.w;
+}
+
 // Reçoit et rend des couleurs sRGB : l'image basse résolution est stockée telle quelle.
 float3 ScoopLit(float3 srgb, float3 world, float3 normal)
 {
     float3 n = normalize(normal);
     float3 light = lerp(_ScoopGround.rgb, _ScoopSky.rgb, 0.5 + 0.5 * n.y)
-        + _ScoopLamp.rgb * (ScoopLampAt(_ScoopLampA, world, n) + ScoopLampAt(_ScoopLampB, world, n));
+        + _ScoopLamp.rgb * (ScoopLampAt(_ScoopLampA, world, n) + ScoopLampAt(_ScoopLampB, world, n))
+        + float3(1.0, 0.93, 0.8) * ScoopTorchAt(world, n);
     float3 c = ScoopToLinear(srgb) * light / 3.14159;
     float fog = saturate((distance(world, _WorldSpaceCameraPos.xyz) - _ScoopFog.x) / (_ScoopFog.y - _ScoopFog.x));
     return ScoopToSrgb(lerp(c, _ScoopFogColor.rgb, fog) * _ScoopFog.z);

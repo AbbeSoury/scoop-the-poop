@@ -2,7 +2,7 @@ using System;
 
 namespace ScoopThePoop.Core
 {
-    public enum Sfx { Scrub, Scoop, Scrape, Clean, Money, Flush, Denied, Click }
+    public enum Sfx { Scrub, Scoop, Scrape, Clean, Money, Flush, Denied, Click, Gurgle }
 
     /// <summary>Sons rétro calculés au lancement, repris de la version validée. Aucun fichier audio.</summary>
     public static class SoundBank
@@ -69,6 +69,7 @@ namespace ScoopThePoop.Core
                         return t.Done(1.6f);
                     }
                 case Sfx.Denied: { var t = new Track(.25f); t.Beep(147, 0, .08f, .12f); t.Beep(110, .1f, .12f, .12f); return t.Done(1.4f); }
+                case Sfx.Gurgle: { var t = new Track(1.3f); float[] f = { 90, 140, 80, 170, 100, 210, 130 }; for (int i = 0; i < f.Length; i++) { t.Tone(true, f[i], f[i] * 1.8f, i * .15f, .13f, .3f); t.Hiss(500, 900, 4, i * .15f + .05f, .08f, .3f); } return t.Done(1.6f); }
                 default: { var t = new Track(.06f); t.Beep(660, 0, .04f, .1f); return t.Done(1.4f); }
             }
         }

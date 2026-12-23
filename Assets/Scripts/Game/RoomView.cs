@@ -8,7 +8,7 @@ namespace ScoopThePoop
     sealed class RoomView : MonoBehaviour
     {
         sealed class StainView { public Stain Data; public Texture2D Tex; public byte[] Pixels; public GameObject Go; public Material Mat; public Mesh Mesh; }
-        sealed class LumpView { public Lump Data; public GameObject Go; public Mesh Mesh; public float Shake; }
+        sealed class LumpView { public Lump Data; public GameObject Go; public Mesh Mesh; public float Shake, Flight; public Vector3 From; }
         struct Bit { public Transform T; public Vector3 V; public float Life, Gravity; }
 
         readonly Dictionary<(Skin, RoomKind), Material> materials = new Dictionary<(Skin, RoomKind), Material>();
@@ -106,14 +106,28 @@ namespace ScoopThePoop
                 v.Go = Add("Trace", v.Mesh, v.Mat, dirtRoot);
                 stains.Add(v);
             }
-            foreach (var l in r.Lumps)
-            {
-                var mesh = Convert.Build(Look.Lump(l.Kind, l.Radius, l.Seed));
-                var go = Add(Balance.DirtName(l.Kind), mesh, MaterialFor(Look.SkinOf(l.Kind)), dirtRoot);
-                go.transform.position = l.Base.U();
-                go.transform.rotation = Quaternion.FromToRotation(Vector3.up, l.Normal.U());
-                lumps.Add(new LumpView { Data = l, Go = go, Mesh = mesh });
-            }
+            foreach (var l in r.Lumps) AddLump(l);
+        }
+
+        LumpView AddLump(Lump l)
+        {
+            var mesh = Convert.Build(Look.Lump(l.Kind, l.Radius, l.Seed));
+            var go = Add(Balance.DirtName(l.Kind), mesh, MaterialFor(Look.SkinOf(l.Kind)), dirtRoot);
+            go.transform.position = l.Base.U();
+            go.transform.rotation = Quaternion.FromToRotation(Vector3.up, l.Normal.U());
+            var v = new LumpView { Data = l, Go = go, Mesh = mesh };
+            lumps.Add(v);
+            return v;
+        }
+
+        const float FlightTime = .7f;
+
+        /// <summary>Une crotte jaillit de la cuvette et retombe à sa place.</summary>
+        public void Spit(Lump l, Vector3 from)
+        {
+            var v = AddLump(l);
+            v.Flight = FlightTime; v.From = from + Vector3.up * .2f;
+            Burst(v.From, 4, false);
         }
 
         void OnCleaned(System.Numerics.Vector3 at, DirtKind kind) => Burst(at.U(), 12, true);
@@ -249,6 +263,13 @@ namespace ScoopThePoop
                 if (l.Data.Gone) { if (l.Go.activeSelf) l.Go.SetActive(false); continue; }
                 Vector3 k = l.Data.Scale.U();
                 if (l.Shake > 0) { l.Shake -= Time.deltaTime; k *= 1 + Mathf.Sin(Time.time * 60) * .05f; }
+                if (l.Flight > 0)
+                {
+                    l.Flight = Mathf.Max(0, l.Flight - Time.deltaTime);
+                    float t = 1 - l.Flight / FlightTime;
+                    l.Go.transform.position = Vector3.Lerp(l.From, l.Data.Base.U(), t) + Vector3.up * (4 * t * (1 - t) * 1.1f);
+                    k *= .4f + .6f * t;
+                }
                 l.Go.transform.localScale = k;
             }
         }

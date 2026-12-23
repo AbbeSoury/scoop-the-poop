@@ -16,7 +16,13 @@ namespace ScoopThePoop.Core
         public int Advance { get; private set; }
         readonly int[] levels = new int[Kinds]; // nombre de niveaux possédés, 0 = pas encore acheté
 
-        public Career() { levels[0] = levels[1] = levels[2] = 1; }
+        readonly int seed; // propre à chaque partie, pour le tirage des contrats
+        /// <summary>Contrat signé pour la toilette en cours.</summary>
+        public Contract Contract { get; private set; }
+        // contrats proposés pour cette toilette et pour la précédente ; Normal = pas encore tirés
+        Contract[] offers = new Contract[Contracts.CardsDrawn], before = new Contract[Contracts.CardsDrawn];
+
+        public Career(int seed = 1) { this.seed = Math.Max(1, seed); levels[0] = levels[1] = levels[2] = 1; }
 
         public bool Finished => Toilet >= Balance.Toilets.Length;
         /// <summary>Tournée en cours, à partir de 0.</summary>
@@ -28,7 +34,9 @@ namespace ScoopThePoop.Core
         public int LevelOf(Tool t) => levels[(int)t];
         public bool Owns(Tool t) => levels[(int)t] > 0;
         public ToolLevel Current(Gear g) => Balance.Shop[(int)g][levels[(int)g] - 1];
-        public ToolLevel Current(Tool t) => Current((Gear)t);
+        /// <summary>L'outil tel qu'on le tient avec ce contrat : au garage, les trois premiers perdent un niveau.</summary>
+        public ToolLevel InHand(Tool t, Contract k = Contract.Normal) => Balance.Shop[(int)t][LevelInHand(t, k) - 1];
+        public int LevelInHand(Tool t, Contract k) => k == Contract.Garage && t <= Tool.Scraper ? Math.Max(1, LevelOf(t) - 1) : LevelOf(t);
         public bool IsMaxed(Gear g) => levels[(int)g] >= Balance.Shop[(int)g].Length;
         public ToolLevel Next(Gear g) => Balance.Shop[(int)g][levels[(int)g]];
         /// <summary>La boutique vend-elle déjà le niveau suivant ?</summary>
@@ -58,6 +66,37 @@ namespace ScoopThePoop.Core
             }
         }
 
+        // ---------- contrats ----------
+        public bool HasContracts => !Finished && Toilet >= Contracts.FirstToilet;
+
+        bool Allows(Contract k) => k != Contract.Garage || (levels[0] > 1 ? 1 : 0) + (levels[1] > 1 ? 1 : 0) + (levels[2] > 1 ? 1 : 0) >= 2;
+
+        /// <summary>Contrats spéciaux proposés pour cette toilette. Tirés une fois, puis gardés dans la sauvegarde.</summary>
+        public Contract[] Offers()
+        {
+            if (!HasContracts) return Array.Empty<Contract>();
+            if (offers[0] == Contract.Normal)
+            {
+                var rng = new Rng(seed * 31 + Toilet * 7919);
+                for (int i = 0; i < offers.Length; i++)
+                {
+                    Contract k;
+                    do k = (Contract)(1 + rng.Int(Contracts.Count - 1));
+                    while (!Allows(k) || Array.IndexOf(before, k) >= 0 || Array.IndexOf(offers, k) >= 0);
+                    offers[i] = k;
+                }
+            }
+            return (Contract[])offers.Clone();
+        }
+
+        /// <summary>Accepte un des contrats proposés, ou le contrat normal.</summary>
+        public bool Sign(Contract k)
+        {
+            if (k != Contract.Normal && Array.IndexOf(Offers(), k) < 0) return false;
+            Contract = k;
+            return true;
+        }
+
         // ---------- paie ----------
         /// <summary>Verse la paie au fil du nettoyage. progress : jauge de 0 à 1. Rend la somme ajoutée.</summary>
         public int PayProgress(float progress)
@@ -69,17 +108,21 @@ namespace ScoopThePoop.Core
             return add;
         }
 
-        /// <summary>Encaisse le reste de la paie, la prime si la tournée est finie, et passe à la toilette suivante.</summary>
-        public (int rest, int bonus) CompleteToilet(float seconds)
+        /// <summary>Encaisse le reste de la paie, le bonus du contrat, la prime si la tournée est finie, et passe à la toilette suivante.</summary>
+        public (int rest, int extra, int bonus) CompleteToilet(float seconds)
         {
-            if (Finished) return (0, 0);
+            if (Finished) return (0, 0, 0);
             int rest = Balance.Toilets[Toilet].Pay - Advance;
             int bonus = (Toilet + 1) % Balance.ToiletsPerTour == 0 ? Balance.Tours[Balance.TourOf(Toilet)].Bonus : 0;
-            Money += rest + bonus;
+            int extra = Contracts.Extra(Contract, Toilet);
+            Money += rest + extra + bonus;
             TotalSeconds += Math.Max(0, seconds);
             Advance = 0;
             Toilet++;
-            return (rest, bonus);
+            before = offers;
+            offers = new Contract[Contracts.CardsDrawn];
+            Contract = Contract.Normal;
+            return (rest, extra, bonus);
         }
 
         public bool CanReplay(int toilet) => toilet >= 0 && toilet < Toilet;
@@ -95,7 +138,8 @@ namespace ScoopThePoop.Core
         }
 
         // ---------- sauvegarde ----------
-        public string Save() => string.Format(CultureInfo.InvariantCulture, "2;{0};{1};{2};{3};", Money, Toilet, (int)TotalSeconds, Advance) + string.Join(";", levels);
+        public string Save() => string.Format(CultureInfo.InvariantCulture, "3;{0};{1};{2};{3};", Money, Toilet, (int)TotalSeconds, Advance) + string.Join(";", levels)
+            + $";{seed};{(int)Contract};{(int)offers[0]};{(int)offers[1]};{(int)before[0]};{(int)before[1]}";
 
         /// <summary>Relit une sauvegarde. Une sauvegarde absente ou abîmée donne une partie neuve.</summary>
         public static Career Load(string text)
@@ -105,13 +149,26 @@ namespace ScoopThePoop.Core
             for (int i = 0; i < p.Length; i++)
                 if (!int.TryParse(p[i], NumberStyles.Integer, CultureInfo.InvariantCulture, out v[i]) || v[i] < 0) return new Career();
             if (v[0] == 1 && v.Length == 7) return LoadFirst(v);
-            var c = new Career();
-            if (v[0] != 2 || v.Length != 5 + Kinds || v[2] > Balance.Toilets.Length) return c;
+            // version 2 : la même sans les contrats. Son tirage part de ce qu'elle contient, pour rester stable.
+            bool old = v[0] == 2 && v.Length == 5 + Kinds;
+            if (!old && (v[0] != 3 || v.Length != 11 + Kinds)) return new Career();
+            var c = new Career(old ? 1 + (v[1] % 99991 * 31 + v[3] % 99991) % 99991 : v[5 + Kinds]);
+            if ( v[2] > Balance.Toilets.Length) return c;
             if (v[4] > (v[2] < Balance.Toilets.Length ? Balance.Toilets[v[2]].Pay : 0)) return c;
             for (int i = 0; i < Kinds; i++) if (v[5 + i] > Balance.Shop[i].Length || v[5 + i] < c.levels[i]) return new Career();
             c.Money = v[1]; c.Toilet = v[2]; c.TotalSeconds = v[3]; c.Advance = v[4];
             Array.Copy(v, 5, c.levels, 0, Kinds);
+            if (!old) c.LoadContracts(v, 6 + Kinds);
             return c;
+        }
+
+        void LoadContracts(int[] v, int at)
+        {
+            for (int i = 0; i < 5; i++) if (v[at + i] >= Contracts.Count) return; // abîmé : on tire à nouveau, sans toucher au reste
+            offers = new[] { (Contract)v[at + 1], (Contract)v[at + 2] };
+            before = new[] { (Contract)v[at + 3], (Contract)v[at + 4] };
+            if (offers[0] == Contract.Normal || offers[1] == Contract.Normal || offers[0] == offers[1]) offers = new Contract[Contracts.CardsDrawn];
+            if (HasContracts) Sign((Contract)v[at]);
         }
 
         /// <summary>Partie du premier POC, qui s'arrêtait à cinq toilettes et trois niveaux : elle continue ici.</summary>

@@ -19,7 +19,7 @@ namespace ScoopThePoop
         Image gauge, goalBar, targetBar, aimDot, lessonBar;
         readonly Image[] slots = new Image[5];
         readonly Text[] slotNames = new Text[5];
-        Text zones;
+        Text zones, terms;
         float messageUntil, gainUntil;
         int gained, slotCount = -1; // gained : pièces tombées à l'instant, montrées à côté de l'argent
         int again; // toilette choisie dans « Refaire »
@@ -71,6 +71,9 @@ namespace ScoopThePoop
 
             zones = Label(game, "", 27, TextAnchor.UpperRight, Ink, 0, 24, 88);
             zones.gameObject.AddComponent<Outline>().effectColor = Night;
+
+            terms = Label(game, "", 27, TextAnchor.UpperCenter, Hot, 0, 0, 86);
+            terms.gameObject.AddComponent<Outline>().effectColor = Night;
 
             lesson = Box("Consigne", game, Night, new Vector2(0, 1), new Vector2(0, 1), new Vector2(20, -236), new Vector2(460, -96));
             Box("Liseré", lesson, Sun, Vector2.zero, new Vector2(0, 1), Vector2.zero, new Vector2(6, 0));
@@ -141,8 +144,9 @@ namespace ScoopThePoop
         static string Clock(float s) => s < 3600 ? $"{(int)s / 60} min" : $"{(int)s / 3600} h {(int)s / 60 % 60:00}";
 
         /// <summary>number : toilette affichée, à partir de 0. gain : euros versés pendant cette image.</summary>
-        public void Refresh(Career c, int number, bool replay, float progress, Tool tool, int gain)
+        public void Refresh(Career c, int number, bool replay, float progress, Tool tool, int gain, Contract contract)
         {
+            terms.text = contract == Contract.Normal ? "" : $"{Core.Contracts.Of(contract).Name} : + {Core.Contracts.Extra(contract, number)} €";
             toilet.text = $"Toilette {number + 1} / {Balance.Toilets.Length}" + (replay ? " (refaite)" : $"   Tournée {Balance.TourOf(number) + 1}");
             if (gain > 0) { gained = Time.time < gainUntil ? gained + gain : gain; gainUntil = Time.time + 1.5f; }
             money.text = (Time.time < gainUntil ? $"(+ {gained} €)  " : "") + c.Money + " €";
@@ -166,7 +170,7 @@ namespace ScoopThePoop
                 bool on = tool == t;
                 slots[i].color = on ? Sun : Night;
                 slotNames[i].color = on ? Night : Ink;
-                slotNames[i].text = $"{i + 1}. {c.Current(t).Name}\n{Balance.Use((Gear)i)}";
+                slotNames[i].text = $"{i + 1}. {c.InHand(t, contract).Name}\n{Balance.Use((Gear)i)}";
             }
             if (Time.time > messageUntil) message.text = "";
         }
@@ -252,7 +256,7 @@ namespace ScoopThePoop
             {
                 "Chaque caca a son outil : la brosse frotte les traces, la pelle ramasse les crottes, le grattoir décolle les croûtes. Le mauvais outil est très lent.",
                 $"{now} % de la paie tombe pendant que tu nettoies. Le reste arrive quand tout est propre et que tu tires la chasse.",
-                "Entre deux toilettes, la boutique vend de meilleurs outils. La barre en haut de l'écran montre ton prochain achat.",
+                $"La boutique vend de meilleurs outils. La barre en haut montre ton prochain achat. Dès la toilette {Core.Contracts.FirstToilet + 1}, un contrat plus dur rapporte plus.",
                 $"{Balance.ToiletsPerTour} salles font une tournée, avec une prime à la fin. Puis elles reviennent plus sales. Tu peux aussi refaire une toilette à {again} % de sa paie.",
             };
             for (int i = 0; i < titles.Length; i++)
@@ -326,6 +330,27 @@ namespace ScoopThePoop
             }
             string go = c.Finished ? "Tout est propre !" : $"Toilette {c.Toilet + 1} : {RoomModel.NameOf(c.Toilet).ToLowerInvariant()}";
             Button(Plate(b, foot + 66, 64, .2f, .8f), go, 36, Hot, Night, c.Finished ? end : next);
+        }
+
+        /// <summary>Le contrat normal et les cartes tirées, avec la paie totale de chacun.</summary>
+        public void Contracts(Career c, Contract[] offers, Action<Contract> choose, Action back)
+        {
+            var b = Open("CHOISIS TON CONTRAT", 1000, 540);
+            Label(Row(b, 84, 40), $"Toilette {c.Toilet + 1} : {RoomModel.NameOf(c.Toilet).ToLowerInvariant()}. Plus c'est dur, mieux c'est payé.", 28, TextAnchor.MiddleCenter, Ink);
+            for (int i = 0; i <= offers.Length; i++)
+            {
+                Contract k = i == 0 ? Contract.Normal : offers[i - 1];
+                var spec = Core.Contracts.Of(k);
+                int extra = Core.Contracts.Extra(k, c.Toilet);
+                var card = Plate(b, 138, 304, i / (offers.Length + 1f), (i + 1) / (offers.Length + 1f), 14);
+                Label(card, spec.Name.ToUpperInvariant(), 32, TextAnchor.UpperCenter, Sun, 6, 6, 12);
+                Label(card, spec.Rule, 27, TextAnchor.UpperCenter, Ink, 14, 14, 58);
+                Label(card, $"{Balance.Toilets[c.Toilet].Pay + extra} €", 46, TextAnchor.LowerCenter, extra > 0 ? Sun : Ink, 6, 6, 0, 104);
+                Label(card, extra > 0 ? $"dont + {extra} € de bonus" : "paie normale", 23, TextAnchor.LowerCenter, Ink, 6, 6, 0, 78);
+                bool signed = k != Contract.Normal && c.Contract == k;
+                Button(Box("Signer", card, Hot, Vector2.zero, new Vector2(1, 0), new Vector2(12, 12), new Vector2(-12, 66)), signed ? "Reprendre" : "Signer", 32, Hot, Night, () => choose(k));
+            }
+            Button(Plate(b, 460, 52, .3f, .7f), "Retour à la boutique", 28, Dim, Ink, back);
         }
 
         void Card(RectTransform card, Career c, Gear g, Action<Gear> buy, bool small)

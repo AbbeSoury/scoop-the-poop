@@ -132,13 +132,19 @@ namespace ScoopThePoop.Core
         public event Action<Vector3, DirtKind> Cleaned;
 
         Vector3 last; bool hasLast; float speed;
-        readonly float hardness;
+        readonly float hardness, toughness;
+        public readonly Contract Contract;
+        /// <summary>Propreté qui termine la toilette.</summary>
+        public readonly float DoneAt;
         /// <summary>Angle minimal sous lequel on doit voir une trace : 0 = même de profil. La première tournée, validée, reste telle quelle.</summary>
         readonly float facing;
 
-        public CleaningRoom(RoomModel model, int toilet)
+        public CleaningRoom(RoomModel model, int toilet, Contract contract = Contract.Normal)
         {
             Model = model;
+            Contract = contract;
+            toughness = Contracts.Toughness(contract);
+            DoneAt = Contracts.DoneAt(contract);
             hardness = Balance.Hardness(toilet);
             facing = Balance.TourOf(toilet) > 0 ? .15f : 0;
             var spec = Balance.Toilets[toilet];
@@ -153,9 +159,10 @@ namespace ScoopThePoop.Core
             PlaceStains(DirtKind.Baked, spec.BakedPoints, Balance.BakedPointsPerSquareMeter * hardness, rng, eyes);
             foreach (var s in Stains) TotalPoints += s.Total;
             foreach (var l in Lumps) TotalPoints += l.Total;
+            if (contract == Contract.Backflow) PrepareBackflow(toilet);
         }
 
-        public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r; } }
+        public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r + waiting * waitingPoints; } }
         public float StainPointsLeft { get { float r = 0; foreach (var s in Stains) r += s.Left; return r; } }
         /// <summary>Part de la pièce déjà propre, de 0 à 1.</summary>
         public float Progress => 1 - Remaining / TotalPoints;
@@ -170,7 +177,7 @@ namespace ScoopThePoop.Core
         }
 
         public bool Highlight => Progress >= Balance.HighlightAt;
-        public bool Done => Progress >= Balance.DoneAt;
+        public bool Done => Progress >= DoneAt;
 
         bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
         {
@@ -183,7 +190,7 @@ namespace ScoopThePoop.Core
 
         bool Crowded(Vector3 p, float r, float gap) { foreach (var l in Lumps) if ((l.Base - p).Length() < l.Radius + r + gap) return true; return false; }
 
-        void Add(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed) => Lumps.Add(new Lump(kind, at, normal, radius, seed, Balance.PointsFor(kind, hardness)));
+        void Add(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed) => Lumps.Add(new Lump(kind, at, normal, radius, seed, Balance.PointsFor(kind, hardness) * toughness));
 
         /// <summary>Un bouchon par cuvette ou urinoir au plus.</summary>
         void PlaceClogs(int count, List<Vector3> eyes)
@@ -274,7 +281,7 @@ namespace ScoopThePoop.Core
                 sum += cells * best.CellArea;
             }
             // la saleté inaccessible a été retirée : on répartit les points prévus sur ce qui reste
-            for (int i = first; i < Stains.Count; i++) { Stains[i].PointsPerCell = points * Stains[i].CellArea / sum; Stains[i].Recount(); }
+            for (int i = first; i < Stains.Count; i++) { Stains[i].PointsPerCell = points * toughness * Stains[i].CellArea / sum; Stains[i].Recount(); }
         }
 
         /// <summary>Retire ce qui dépasse de la surface ou qu'aucune position du joueur ne permet d'atteindre.</summary>
@@ -379,6 +386,69 @@ namespace ScoopThePoop.Core
             foreach (var s in Stains)
                 if (!s.Gone && s.Left <= s.Total * Balance.StainDoneAt) { s.Finish(); Cleaned?.Invoke(b, s.Kind); }
         }
+
+        // ---------- la cuvette refoule ----------
+        /// <summary>Un gargouillis annonce la prochaine vague, à cette cuvette.</summary>
+        public event Action<Vector3> Gurgled;
+        /// <summary>Une crotte vient de sortir de cette cuvette. Elle est déjà dans Lumps.</summary>
+        public event Action<Lump, Vector3> Spat;
+        int waiting; float waitingPoints, clock; bool warned; Rng luck; Vector3 bowl;
+
+        void PrepareBackflow(int toilet)
+        {
+            luck = new Rng(31 * toilet + 7);
+            float points = TotalPoints * Contracts.BackflowShare;
+            waiting = Math.Max(2, (int)MathF.Round(points / Balance.PointsFor(DirtKind.Soft, hardness)));
+            waitingPoints = points / waiting;
+            TotalPoints += points; // dès le départ, pour que la jauge ne recule jamais
+            NextWave();
+        }
+
+        void NextWave()
+        {
+            clock = Contracts.BackflowEvery; warned = false;
+            Vector4 b = Model.Bowls[luck.Int(Model.Bowls.Count)];
+            bowl = new Vector3(b.X, b.Y, b.Z);
+        }
+
+        /// <summary>Le temps passe pendant le nettoyage.</summary>
+        public void Step(float dt)
+        {
+            if (waiting == 0) return;
+            bool all = Progress >= Contracts.BackflowAllAt;
+            if (all && clock > Contracts.BackflowWarning) clock = Contracts.BackflowWarning;
+            clock -= dt;
+            if (!warned && clock <= Contracts.BackflowWarning) { warned = true; Gurgled?.Invoke(bowl); }
+            if (clock > 0) return;
+            for (int n = all ? waiting : Math.Min(waiting, 2 + luck.Int(2)); n > 0; n--) Spit();
+            if (waiting > 0) NextWave();
+        }
+
+        void Spit()
+        {
+            float r = luck.Range(.085f, .12f);
+            var l = new Lump(DirtKind.Soft, Landing(r), Vector3.UnitY, r, 400 + waiting, waitingPoints);
+            waiting--;
+            Lumps.Add(l);
+            Spat?.Invoke(l, bowl);
+        }
+
+        /// <summary>Une place au sol visible, à portée et libre, près de la cuvette si possible.</summary>
+        Vector3 Landing(float r)
+        {
+            var eyes = Model.Viewpoints();
+            for (int tries = 0; tries < 400; tries++)
+            {
+                float reach = tries < 150 ? 2f : 9f, gap = tries < 300 ? .03f : -r;
+                var p = new Vector3(bowl.X + luck.Range(-reach, reach), 0, bowl.Z + luck.Range(-reach, reach));
+                if (Model.IsFree(p.X, p.Z, r + .03f) && !Blocked(p, r, gap) && Model.Exposure(eyes, p, Vector3.UnitY, r, false) >= Balance.MinExposure) return p;
+            }
+            // salle pleine : à la place d'une autre, qui est sûrement accessible
+            foreach (var l in Lumps) if (l.Kind != DirtKind.Clog && l.Kind != DirtKind.Crust && l.Base.Y == 0) return l.Base;
+            return new Vector3(Model.Start.X, 0, Model.Start.Z);
+        }
+
+        bool Blocked(Vector3 p, float r, float gap) { foreach (var l in Lumps) if (!l.Gone && (l.Base - p).Length() < l.Radius + r + gap) return true; return false; }
 
         /// <summary>À 98 %, les dernières saletés s'effacent d'un coup.</summary>
         public void FinishAll()
