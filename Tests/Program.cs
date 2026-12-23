@@ -1,0 +1,208 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Numerics;
+using ScoopThePoop.Core;
+
+// Vérifie les règles du jeu sans ouvrir Unity : dotnet run -c Release --project Tests
+static class Program
+{
+    static int failed;
+    static void Check(bool ok, string what) { Console.WriteLine((ok ? "ok     " : "ÉCHEC  ") + what); if (!ok) failed++; }
+
+    static int Main(string[] args)
+    {
+        CareerRules(); Geometry(); View(); Sounds(); Tools();
+        for (int i = 0; i < Balance.Toilets.Length; i++) Dirt(i);
+        PlayAll(true); PlayAll(false);
+        Console.WriteLine(failed == 0 ? "\nTout est bon." : $"\n{failed} échec(s).");
+        return failed == 0 ? 0 : 1;
+    }
+
+    static void CareerRules()
+    {
+        var c = new Career();
+        Check(!c.CanBuy(Tool.Brush) && !c.Buy(Tool.Brush), "sans argent, pas d'achat");
+        Check(c.CompleteToilet(100) == 60 && c.Money == 60 && c.Toilet == 1, "la première toilette paie 60 €");
+        Check(c.Buy(Tool.Brush) && c.Money == 0 && c.LevelOf(Tool.Brush) == 1, "la brosse neuve coûte 60 €");
+        var d = Career.Load(c.Save());
+        Check(d.Money == 0 && d.Toilet == 1 && d.LevelOf(Tool.Brush) == 1 && d.TotalSeconds == 100, "la sauvegarde se relit");
+        foreach (string bad in new[] { null, "", "x", "1;-5;0;0;0;0;0", "1;0;9;0;0;0;0", "1;0;0;7;0;0;0", "2;0;0;0;0;0;0" })
+            Check(Career.Load(bad).Save() == new Career().Save(), $"sauvegarde abîmée « {bad} » : partie neuve");
+        // un joueur qui achète le moins cher à chaque fois peut toujours acheter avant la toilette suivante
+        c = new Career(); bool always = true;
+        while (true)
+        {
+            c.CompleteToilet(1); if (c.Finished) break;
+            var t = Enum.GetValues<Tool>().Where(x => !c.IsMaxed(x)).OrderBy(x => c.Next(x).Price).First();
+            always &= c.Buy(t);
+        }
+        Check(always, "un achat possible avant chaque nouvelle toilette");
+    }
+
+    static void Geometry()
+    {
+        var m = new RoomModel();
+        int bad = 0, tris = 0;
+        foreach (var d in m.Meshes)
+            for (int i = 0; i < d.Positions.Count; i += 3)
+            {
+                tris++;
+                var n = Vector3.Cross(d.Positions[i + 1] - d.Positions[i], d.Positions[i + 2] - d.Positions[i]);
+                if (Vector3.Dot(n, d.Normals[i]) <= 0 || float.IsNaN(n.X)) bad++;
+            }
+        Check(bad == 0, $"décor : {tris} triangles, tous du bon côté");
+        var c = new Vector3(0, 1.2f, -1);
+        Check(new[] { Vector3.UnitX, -Vector3.UnitX, Vector3.UnitY, -Vector3.UnitY, Vector3.UnitZ, -Vector3.UnitZ }.All(d => m.Raycast(c, d, 9) < 5), "la pièce est fermée");
+        foreach (var s in m.Surfaces)
+        {
+            var p = s.Point(s.Width / 2, s.Height / 2);
+            Check(Math.Abs(m.Raycast(new Vector3(0, 1.2f, -1), Vector3.Normalize(p - new Vector3(0, 1.2f, -1)), 9) - (p - new Vector3(0, 1.2f, -1)).Length()) < .15f
+                && Vector3.Dot(new Vector3(0, 1.2f, -1) - p, s.Normal) > 0 && (Vector3.Cross(s.Up, s.Right) - s.Normal).Length() < 1e-3f, $"surface {s.Normal} posée sur le décor");
+        }
+        var rng = new Rng(4); bool stuck = false;
+        for (int i = 0; i < 20000; i++) { var p = m.Resolve(new Vector3(rng.Range(-3, 3), 0, rng.Range(-4, 3))); stuck |= !m.IsFree(p.X, p.Z, RoomModel.PlayerRadius - .002f); }
+        Check(!stuck, "le joueur ne reste jamais dans un meuble");
+    }
+
+    static void View()
+    {
+        var v = new FreeHandView { Pitch = 20 };
+        for (int i = 0; i < 40; i++) v.Step(.4f, .2f, true, 1 / 60f, 60, 1.6f);
+        Check(v.Yaw == 0 && v.Hand.X > .2f, "clic maintenu : la main bouge, pas la tête");
+        for (int i = 0; i < 200; i++) v.Step(.5f, 0, true, 1 / 60f, 60, 1.6f);
+        Check(v.Yaw > 20 && Math.Abs(v.Hand.X - FreeHandView.Zone) < 1e-4f, "au bord de la zone, la tête tourne");
+        var aim = v.HandDirection(60, 1.6f);
+        for (int i = 0; i < 120; i++) v.Step(0, 0, false, 1 / 60f, 60, 1.6f);
+        Check(v.Hand == Vector2.Zero && Vector3.Dot(aim, v.Forward) > .99f, "au relâchement, la vue se recentre sur le point visé");
+    }
+
+    static void Sounds()
+    {
+        foreach (var s in Enum.GetValues<Sfx>()) { var d = SoundBank.Make(s); float p = d.Max(Math.Abs); Check(p > .05f && p <= 1, $"son {s} : crête {p:0.00}"); }
+        var m = SoundBank.Music(); Check(m.All(x => !float.IsNaN(x)) && m.Max(Math.Abs) > .1f, $"musique : {m.Length / (float)SoundBank.Rate:0.0} s");
+    }
+
+    static void Tools()
+    {
+        // une crotte molle prend 3 s à la pelle de départ, et cinq fois plus avec le mauvais outil
+        float Time(Tool t, int level)
+        {
+            var r = new CleaningRoom(new RoomModel(), 0); var l = r.Lumps[^1]; float s = 0;
+            var h = new AimHit { Hit = true, InReach = true, Lump = l, Point = l.Center };
+            while (!l.Gone) { r.Work(t, Balance.Tools[(int)t][level], h, .01f); s += .01f; }
+            return s;
+        }
+        Check(Math.Abs(Time(Tool.Shovel, 0) - 20 / 7f) < .1f, "crotte molle : 3 s à la pelle de départ");
+        Check(Math.Abs(Time(Tool.Shovel, 2) - 1f) < .1f, "crotte molle : 1 s à la pelle de niveau 3");
+        Check(Math.Abs(Time(Tool.Brush, 0) - 100 / 9f) < .2f, "mauvais outil : 20 % de sa vitesse");
+    }
+
+    static void Dirt(int i)
+    {
+        var sw = System.Diagnostics.Stopwatch.StartNew();
+        var r = new CleaningRoom(new RoomModel(), i); var spec = Balance.Toilets[i];
+        Check(Math.Abs(r.TotalPoints - spec.TotalPoints) < 2, $"toilette {i + 1} : {r.TotalPoints:0} points prévus, {r.Stains.Count} traces, {r.Lumps.Count} tas et croûtes ({sw.ElapsedMilliseconds} ms)");
+        Check(Enum.GetValues<DirtKind>().All(k => r.Lumps.Count(l => l.Kind == k) == (k == DirtKind.Soft ? spec.Soft : k == DirtKind.Sticky ? spec.Sticky : k == DirtKind.Crust ? spec.Crusts : 0)), "  nombre de tas conforme");
+        // sans déplacer les tas : part de chaque trace qu'aucune position ne laisse approcher à moins d'un rayon de brosse
+        var eyes = r.Model.Viewpoints(); float worst = 0;
+        foreach (var s in r.Stains)
+        {
+            int all = 0, hidden = 0;
+            for (int k = 0; k < s.Amount.Length; k += 5)
+            {
+                if (s.Amount[k] <= 0) continue;
+                all++;
+                var p = s.CellPoint(k % Stain.Cells + .5f, k / Stain.Cells + .5f);
+                if (!eyes.Any(e => { var d = Vector3.Normalize(p - e); float t = r.Model.Raycast(e, d, 9); return t <= Balance.Reach && (e + d * t - p).Length() < Balance.Tools[0][0].Radius; })) hidden++;
+            }
+            worst = Math.Max(worst, hidden / (float)all);
+        }
+        Check(worst < Balance.StainDoneAt, $"  traces toutes nettoyables (au pire {worst:P1} hors d'atteinte)");
+    }
+
+    /// <summary>Un joueur simulé nettoie les cinq toilettes : il marche, vise et frotte par les mêmes fonctions que le jeu.</summary>
+    static void PlayAll(bool buys)
+    {
+        float[] design = buys ? new[] { 140f, 155, 190, 235, 280 } : new[] { 140f, 180, 250, 350, 500 };
+        var c = new Career(); float total = 0;
+        for (int i = 0; i < 5; i++)
+        {
+            float t = Play(i, c); total += t;
+            c.CompleteToilet(t);
+            // achète l'outil qui fait gagner le plus de temps sur la toilette suivante
+            while (buys && !c.Finished)
+            {
+                var n = Balance.Toilets[c.Toilet];
+                float Work(Tool k) => k == Tool.Brush ? n.StainPoints : k == Tool.Shovel ? n.Soft * 20 + n.Sticky * 60 : n.Crusts * 20;
+                var best = Enum.GetValues<Tool>().Where(c.CanBuy).OrderByDescending(k => Work(k) / c.Current(k).Power - Work(k) / c.Next(k).Power).Cast<Tool?>().FirstOrDefault();
+                if (best == null) break;
+                c.Buy(best.Value);
+            }
+            Check(t > design[i] * .7f && t < design[i] * 1.35f, $"toilette {i + 1} {(buys ? "avec" : "sans")} achats : {(int)t / 60}:{(int)t % 60:00} (prévu {(int)design[i] / 60}:{(int)design[i] % 60:00})");
+        }
+        Console.WriteLine($"       total : {total / 60:0.0} min");
+    }
+
+    static float Play(int toilet, Career c)
+    {
+        const float Dt = 1 / 30f;
+        var room = new CleaningRoom(new RoomModel(), toilet);
+        var pos = new Vector3(.2f, Balance.EyeHeight, -1.3f);
+        var eyes = room.Model.Viewpoints();
+        float time = 0; int guard = 0;
+        while (!room.Done && guard++ < 3000)
+        {
+            // cible la plus proche
+            Lump lump = room.Lumps.Where(l => !l.Gone).OrderBy(l => (l.Center - pos).Length()).FirstOrDefault();
+            Stain stain = room.Stains.Where(s => !s.Gone).OrderBy(s => (s.Center - pos).Length()).FirstOrDefault();
+            bool isLump = lump != null && (stain == null || (lump.Center - pos).Length() < (stain.Center - pos).Length());
+            Vector3 target = isLump ? lump.Center : Dirtiest(stain, stain.Center);
+            Vector3 normal = isLump ? lump.Normal : stain.Normal;
+            // place d'où on l'atteint
+            bool Sees(Vector3 e) { var h = room.Aim(e, Vector3.Normalize(target - e), .02f); return h.InReach && (isLump ? h.Lump == lump : (h.Point - target).Length() < .06f || h.Lump != null); }
+            var spots = eyes.Prepend(pos).Where(Sees).OrderBy(e => (e - pos).Length()).ToList();
+            if (spots.Count == 0 && !isLump)
+            {
+                // ce coin est caché d'ici : on vise une autre case de la même trace
+                foreach (int k in Enumerable.Range(0, stain.Amount.Length).Where(k => stain.Amount[k] > 0 && k % 7 == guard % 7))
+                {
+                    target = stain.CellPoint(k % Stain.Cells + .5f, k / Stain.Cells + .5f);
+                    spots = eyes.Where(Sees).OrderBy(e => (e - pos).Length()).ToList();
+                    if (spots.Count > 0) break;
+                }
+            }
+            if (spots.Count == 0) { if (isLump) { lump.Left = 0; Check(false, $"  {lump.Kind} inaccessible en {lump.Base}"); } else { stain.Finish(); Check(false, "  trace inaccessible"); } continue; }
+            time += (spots[0] - pos).Length() / Balance.WalkSpeed + .6f; // marcher, viser, changer d'outil
+            pos = spots[0];
+            var point = target; float worked = 0; room.Release();
+            while (worked < 12 && (isLump ? !lump.Gone : !stain.Gone) && !room.Done)
+            {
+                if (!isLump)
+                {
+                    var goal = Dirtiest(stain, point);
+                    var step = goal - point; float len = step.Length();
+                    if (len > .8f * Dt) step *= .8f * Dt / len;
+                    point += step;
+                }
+                Tool tool = isLump ? Balance.ToolFor(lump.Kind) : Tool.Brush;
+                var hit = room.Aim(pos, Vector3.Normalize(point + (isLump ? Vector3.Zero : stain.Right * (MathF.Sin(worked * 18) * .06f)) - pos), c.Current(Tool.Brush).Radius);
+                if (hit.Lump != null) tool = Balance.ToolFor(hit.Kind); // un tas cache la trace : on l'enlève d'abord
+                room.Work(tool, c.Current(tool), hit, Dt);
+                worked += Dt;
+                if (!hit.InReach) break;
+            }
+            time += worked;
+        }
+        Check(room.Done, $"  toilette {toilet + 1} terminée");
+        return time;
+    }
+
+    static Vector3 Dirtiest(Stain s, Vector3 near)
+    {
+        float best = 1e9f; Vector3 at = s.Center;
+        for (int y = 0; y < Stain.Cells; y += 2) for (int x = 0; x < Stain.Cells; x += 2)
+                if (s.Amount[y * Stain.Cells + x] > 0) { var p = s.CellPoint(x + .5f, y + .5f); float d = (p - near).LengthSquared(); if (d < best) { best = d; at = p; } }
+        return at;
+    }
+}

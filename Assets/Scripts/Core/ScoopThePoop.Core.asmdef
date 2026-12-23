@@ -1,0 +1,7 @@
+{
+    "name": "ScoopThePoop.Core",
+    "rootNamespace": "ScoopThePoop.Core",
+    "references": [],
+    "autoReferenced": true,
+    "noEngineReferences": true
+}

@@ -1,0 +1,19 @@
+%YAML 1.1
+%TAG !u! tag:unity3d.com,2011:
+--- !u!129 &1
+PlayerSettings:
+  m_ObjectHideFlags: 0
+  serializedVersion: 28
+  productGUID: 5c00b7e900b14f7e8a1997a0d1e2f3a4
+  companyName: Scoop the Poop
+  productName: Scoop the Poop
+  defaultScreenWidth: 1280
+  defaultScreenHeight: 720
+  m_ActiveColorSpace: 1
+  runInBackground: 0
+  resizableWindow: 1
+  fullscreenMode: 1
+  bundleVersion: 0.1.0
+  applicationIdentifier:
+    Standalone: com.scoopthepoop.poc
+  activeInputHandler: 0

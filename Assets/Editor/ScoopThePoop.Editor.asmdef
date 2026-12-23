@@ -1,0 +1,7 @@
+{
+    "name": "ScoopThePoop.Editor",
+    "rootNamespace": "ScoopThePoop.EditorTools",
+    "references": [],
+    "includePlatforms": [ "Editor" ],
+    "autoReferenced": true
+}

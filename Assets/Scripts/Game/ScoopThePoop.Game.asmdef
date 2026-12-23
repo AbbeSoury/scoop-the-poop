@@ -1,0 +1,6 @@
+{
+    "name": "ScoopThePoop.Game",
+    "rootNamespace": "ScoopThePoop",
+    "references": [ "ScoopThePoop.Core", "UnityEngine.UI" ],
+    "autoReferenced": true
+}

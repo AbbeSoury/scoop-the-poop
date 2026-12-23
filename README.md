@@ -1,0 +1,49 @@
+# Scoop the Poop
+
+Jeu 3D pour PC et Mac : tu es agent d'entretien, tu nettoies des toilettes couvertes de crottes à la souris, et la paie achète de meilleurs outils. Ce dépôt contient le POC Unity : une pièce, cinq toilettes de plus en plus sales, quatre types de caca, trois outils à trois niveaux.
+
+## Lancer le jeu
+
+1. Installe [Unity Hub](https://unity.com/download), connecte-toi et prends la licence gratuite Personal.
+2. Récupère ce dépôt avec GitHub Desktop ou `git clone`.
+3. Dans Unity Hub : **Add > Add project from disk**, puis choisis le dossier du dépôt.
+4. Unity Hub propose d'installer la version **6000.3.20f1** (Unity 6.3 LTS) : accepte. Une autre version 6.3 convient aussi.
+5. Ouvre le projet, puis appuie sur **Play** (le triangle en haut).
+
+La scène `Assets/Scenes/Main.unity` est vide, c'est normal : le jeu se construit par le code au lancement.
+
+Pour créer une version à partager : menu **Scoop the Poop > Créer le jeu pour Windows** ou **pour Mac**. Le résultat arrive dans `Builds/`. Pour viser l'autre système que le tien, ajoute son module dans Unity Hub.
+
+## Commandes
+
+| Action | Touche |
+|---|---|
+| Marcher | ZQSD, WASD ou flèches |
+| Nettoyer | clic gauche maintenu |
+| Changer d'outil | 1, 2, 3 ou molette |
+| Montrer ce qui reste | F |
+| Pause, réglage de la souris | Échap |
+
+La brosse demande de frotter. La pelle et le grattoir demandent de rester sur la saleté. Un mauvais outil marche, à 20 % de sa vitesse. À 98 % de propreté, tire la chasse pour être payé.
+
+## Où changer quoi
+
+| Pour changer | Fichier |
+|---|---|
+| Rythme, outils, prix, paies, contenu des toilettes | `Assets/Scripts/Core/Balance.cs` |
+| Couleurs, textures, formes des crottes et des outils | `Assets/Scripts/Core/Look.cs` |
+| Pièce et mobilier | `Assets/Scripts/Core/RoomModel.cs` |
+| Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
+| Interface | `Assets/Scripts/Game/Hud.cs` |
+
+`Core` contient les règles et les formes, sans dépendre de Unity. `Game` les affiche et lit la souris et le clavier.
+
+## Vérifier les règles sans Unity
+
+Avec le SDK .NET 8 : `dotnet run -c Release --project Tests`. Un joueur simulé nettoie les cinq toilettes et ses temps sont comparés au game design.
+
+## Rendu
+
+Le POC utilise le Built-in Render Pipeline, pris en charge par Unity 6.3 mais retiré de Unity 7. Les shaders de `Assets/Resources/Scoop` calculent eux-mêmes la lumière, ce qui doit faciliter le passage à URP.
+
+La police VT323 est sous licence SIL OFL, voir `Assets/Resources/Scoop/VT323-OFL.txt`.

@@ -1,0 +1,332 @@
+using System;
+using System.Collections.Generic;
+using System.Numerics;
+
+namespace ScoopThePoop.Core
+{
+    /// <summary>Trace à frotter : une grille de cases qui se vident sous la brosse.</summary>
+    public sealed class Stain
+    {
+        public const int Cells = 64;
+        public readonly PixelImage Image;
+        public readonly float[] Amount = new float[Cells * Cells]; // 1 = sale, 0 = propre
+        public readonly Vector3 Center, Right, Up, Normal;
+        public readonly float Size;
+        public float PointsPerCell;
+        public float Total { get; private set; }
+        public float Left { get; private set; }
+        public bool Gone { get; private set; }
+        /// <summary>Vrai quand la texture affichée n'est plus à jour.</summary>
+        public bool Changed = true;
+
+        public Stain(PixelImage image, Vector3 center, Surface s, float size)
+        {
+            Image = image; Center = center; Right = s.Right; Up = s.Up; Normal = s.Normal; Size = size;
+            for (int i = 0; i < Amount.Length; i++) Amount[i] = image.Rgba[i * 4 + 3] > 0 ? 1 : 0;
+        }
+
+        public float CellArea => Size * Size / (Cells * Cells);
+        public Vector3 CellPoint(float x, float y) => Center + Right * ((x / Cells - .5f) * Size) + Up * ((y / Cells - .5f) * Size);
+
+        public void Recount()
+        {
+            float n = 0;
+            foreach (float a in Amount) n += a;
+            Total = Left = n * PointsPerCell;
+            Gone = n <= 0;
+        }
+
+        public bool ToLocal(Vector3 p, out Vector2 cell)
+        {
+            Vector3 d = p - Center;
+            cell = new Vector2((Vector3.Dot(d, Right) / Size + .5f) * Cells, (Vector3.Dot(d, Up) / Size + .5f) * Cells);
+            return Math.Abs(Vector3.Dot(d, Normal)) < .05f;
+        }
+
+        /// <summary>Appelle visit pour chaque case sale à moins de radius du segment a-b.</summary>
+        public void Each(Vector3 a, Vector3 b, float radius, Action<int> visit)
+        {
+            if (Gone || !ToLocal(b, out var q)) return;
+            if (!ToLocal(a, out var p)) p = q;
+            float r = radius / Size * Cells;
+            int x0 = Math.Max(0, (int)(Math.Min(p.X, q.X) - r)), x1 = Math.Min(Cells - 1, (int)(Math.Max(p.X, q.X) + r));
+            int y0 = Math.Max(0, (int)(Math.Min(p.Y, q.Y) - r)), y1 = Math.Min(Cells - 1, (int)(Math.Max(p.Y, q.Y) + r));
+            Vector2 d = q - p; float len = d.LengthSquared();
+            for (int y = y0; y <= y1; y++)
+                for (int x = x0; x <= x1; x++)
+                {
+                    int i = y * Cells + x;
+                    if (Amount[i] <= 0) continue;
+                    var c = new Vector2(x + .5f, y + .5f);
+                    float t = len < 1e-6f ? 0 : Math.Clamp(Vector2.Dot(c - p, d) / len, 0, 1);
+                    if ((c - p - d * t).LengthSquared() <= r * r) visit(i);
+                }
+        }
+
+        public float Remove(int cell, float points)
+        {
+            float take = Math.Min(Amount[cell], points / PointsPerCell);
+            Amount[cell] -= take;
+            if (Amount[cell] < .01f) { take += Amount[cell]; Amount[cell] = 0; }
+            Left = Math.Max(0, Left - take * PointsPerCell);
+            Changed = true;
+            return take * PointsPerCell;
+        }
+
+        public void Finish() { Array.Clear(Amount, 0, Amount.Length); Left = 0; Gone = true; Changed = true; }
+    }
+
+    /// <summary>Crotte ou croûte : des points de vie qui baissent tant qu'on garde l'outil dessus.</summary>
+    public sealed class Lump
+    {
+        public readonly DirtKind Kind;
+        public readonly Vector3 Base, Normal;
+        public readonly float Radius;
+        public readonly int Seed;
+        public readonly float Total;
+        public float Left;
+        public bool Gone => Left <= 0;
+        public Lump(DirtKind kind, Vector3 at, Vector3 normal, float radius, int seed)
+        { Kind = kind; Base = at; Normal = normal; Radius = radius; Seed = seed; Total = Left = Balance.PointsFor(kind); }
+
+        public Vector3 Center => Base + Normal * (Radius * (Kind == DirtKind.Crust ? .15f : .75f));
+        public float HitRadius => Radius * 1.1f + .025f;
+        /// <summary>Échelle affichée : la crotte s'écrase et rétrécit, la croûte garde sa taille jusqu'à sauter.</summary>
+        public Vector3 Scale
+        {
+            get
+            {
+                float l = Left / Total;
+                if (Kind == DirtKind.Crust) { float c = .8f + .2f * l; return new Vector3(c, .5f + .5f * l, c); }
+                float k = .3f + .7f * l, w = k * (1.18f - .18f * l);
+                return new Vector3(w, k * (.55f + .45f * l), w);
+            }
+        }
+    }
+
+    public struct AimHit
+    {
+        public bool Hit, InReach, Tank;
+        public Vector3 Point;
+        public float Distance;
+        public Lump Lump;
+        public Stain Stain;
+        public DirtKind Kind => Lump != null ? Lump.Kind : DirtKind.Stain;
+        public bool OnDirt => Lump != null || Stain != null;
+        public float LeftRatio => Lump != null ? Lump.Left / Lump.Total : Stain != null ? Stain.Left / Stain.Total : 0;
+    }
+
+    public enum WorkResult { Nothing, WrongTool, Working }
+
+    /// <summary>Une toilette à nettoyer : la saleté, le nettoyage et la jauge.</summary>
+    public sealed class CleaningRoom
+    {
+        public readonly RoomModel Model;
+        public readonly List<Stain> Stains = new List<Stain>();
+        public readonly List<Lump> Lumps = new List<Lump>();
+        public float TotalPoints { get; private set; }
+        /// <summary>Une saleté vient de disparaître, à cet endroit.</summary>
+        public event Action<Vector3, DirtKind> Cleaned;
+
+        Vector3 last; bool hasLast; float speed;
+
+        public CleaningRoom(RoomModel model, int toilet)
+        {
+            Model = model;
+            var spec = Balance.Toilets[toilet];
+            var rng = new Rng(97 * (toilet + 1));
+            var eyes = model.Viewpoints();
+            PlaceLumps(DirtKind.Soft, spec.Soft, rng, eyes);
+            PlaceLumps(DirtKind.Sticky, spec.Sticky, rng, eyes);
+            PlaceCrusts(spec.Crusts, rng, eyes);
+            PlaceStains(spec.StainPoints, rng, eyes);
+            foreach (var s in Stains) TotalPoints += s.Total;
+            foreach (var l in Lumps) TotalPoints += l.Total;
+        }
+
+        public float Remaining { get { float r = 0; foreach (var s in Stains) r += s.Left; foreach (var l in Lumps) r += l.Left; return r; } }
+        /// <summary>Part de la pièce déjà propre, de 0 à 1.</summary>
+        public float Progress => 1 - Remaining / TotalPoints;
+        public bool Highlight => Progress >= Balance.HighlightAt;
+        public bool Done => Progress >= Balance.DoneAt;
+
+        static bool Reachable(RoomModel m, List<Vector3> eyes, Vector3 p, Vector3 normal)
+        {
+            foreach (var e in eyes)
+                if (Vector3.Dot(e - p, normal) > .05f && m.CanSee(e, p, Balance.Reach - .1f)) return true;
+            return false;
+        }
+
+        bool Crowded(Vector3 p, float r, float gap) { foreach (var l in Lumps) if ((l.Base - p).Length() < l.Radius + r + gap) return true; return false; }
+
+        void PlaceLumps(DirtKind kind, int count, Rng rng, List<Vector3> eyes)
+        {
+            int placed = 0;
+            if (kind == DirtKind.Soft)
+                foreach (var p in RoomModel.Perches)
+                    if (placed < count) { Lumps.Add(new Lump(kind, new Vector3(p.X, p.Y, p.Z), Vector3.UnitY, p.W, 1 + placed)); placed++; }
+            for (int tries = 0; placed < count && tries < 5000; tries++)
+            {
+                float r = kind == DirtKind.Sticky ? rng.Range(.13f, .165f) : rng.Range(.085f, .14f);
+                // davantage de saleté près de la cuvette
+                float z = rng.Next() < .6f ? rng.Range(-.9f, 1.4f) : rng.Range(-2.8f, 1.4f);
+                var p = new Vector3(rng.Range(-1.8f, 1.8f), 0, z);
+                if (!Model.IsFree(p.X, p.Z, r + .03f) || Crowded(p, r, .03f) || !Reachable(Model, eyes, p + new Vector3(0, r, 0), Vector3.UnitY)) continue;
+                Lumps.Add(new Lump(kind, p, Vector3.UnitY, r, 6 + placed + (int)kind * 40));
+                placed++;
+            }
+        }
+
+        Surface PickSurface(Rng rng)
+        {
+            float total = 0; foreach (var s in Model.Surfaces) total += s.Weight;
+            float k = rng.Next() * total;
+            foreach (var s in Model.Surfaces) if ((k -= s.Weight) <= 0) return s;
+            return Model.Surfaces[0];
+        }
+
+        void PlaceCrusts(int count, Rng rng, List<Vector3> eyes)
+        {
+            for (int placed = 0, tries = 0; placed < count && tries < 8000; tries++)
+            {
+                var s = PickSurface(rng);
+                float r = rng.Range(.075f, .11f);
+                Vector3 p = s.Point(rng.Range(.2f, s.Width - .2f), rng.Range(.2f, s.Height - .15f));
+                if (Crowded(p, r, .08f) || !s.Vertical && !Model.IsFree(p.X, p.Z, r + .02f)) continue;
+                // posée au mur seulement si rien ne la recouvre : le décor ne doit pas être devant
+                if (Model.Raycast(p + s.Normal * .6f, -s.Normal, .55f) < .55f || !Reachable(Model, eyes, p + s.Normal * .05f, s.Normal)) continue;
+                Lumps.Add(new Lump(DirtKind.Crust, p, s.Normal, r, 200 + placed));
+                placed++;
+            }
+        }
+
+        void PlaceStains(int points, Rng rng, List<Vector3> eyes)
+        {
+            int count = Math.Max(6, (int)MathF.Round(points / 36f));
+            float each = points / Balance.StainPointsPerSquareMeter / count, sum = 0;
+            for (int i = 0; i < count; i++)
+            {
+                Stain best = null; float bestGap = -9;
+                // on garde la place la plus dégagée parmi quelques essais
+                var s = PickSurface(rng);
+                var img = Look.Splat(1000 + i * 17 + points, s.Vertical);
+                int covered = 0; for (int c = 3; c < img.Rgba.Length; c += 4) if (img.Rgba[c] > 0) covered++;
+                float size = MathF.Sqrt(each * rng.Range(.75f, 1.3f) * Stain.Cells * Stain.Cells / covered), half = size * .4f;
+                for (int k = 0; k < 14; k++)
+                {
+                    Vector3 p = s.Point(rng.Range(half, s.Width - half), rng.Range(half, s.Height - half), .006f + .0007f * i);
+                    float gap = 9;
+                    foreach (var o in Stains) if (o.Normal == s.Normal) gap = Math.Min(gap, (o.Center - p).Length() / (o.Size + size));
+                    if (gap > bestGap) { bestGap = gap; best = new Stain(img, p, s, size); }
+                }
+                Trim(best, s, eyes);
+                float cells = 0; foreach (float a in best.Amount) cells += a;
+                if (cells < 40) continue;
+                Stains.Add(best);
+                sum += cells * best.CellArea;
+            }
+            // la saleté inaccessible a été retirée : on répartit les points prévus sur ce qui reste
+            foreach (var s in Stains) { s.PointsPerCell = points * s.CellArea / sum; s.Recount(); }
+        }
+
+        /// <summary>Retire ce qui dépasse de la surface ou qu'aucune position du joueur ne permet d'atteindre.</summary>
+        void Trim(Stain st, Surface s, List<Vector3> eyes)
+        {
+            const int B = 4;
+            for (int by = 0; by < Stain.Cells; by += B)
+                for (int bx = 0; bx < Stain.Cells; bx += B)
+                {
+                    bool any = false;
+                    for (int y = by; y < by + B; y++) for (int x = bx; x < bx + B; x++) any |= st.Amount[y * Stain.Cells + x] > 0;
+                    if (!any) continue;
+                    Vector3 p = st.CellPoint(bx + B / 2f, by + B / 2f), d = p - s.Origin;
+                    float u = Vector3.Dot(d, s.Right), v = Vector3.Dot(d, s.Up), top = s.Vertical ? s.Height + .3f : s.Height;
+                    bool ok = u > .01f && v > .01f && u < s.Width - .01f && v < top - .01f && Reachable(Model, eyes, p + s.Normal * .03f, s.Normal);
+                    if (ok) continue;
+                    for (int y = by; y < by + B; y++) for (int x = bx; x < bx + B; x++) st.Amount[y * Stain.Cells + x] = 0;
+                }
+        }
+
+        /// <summary>Ce que vise le joueur. radius sert à repérer une trace juste à côté du point visé.</summary>
+        public AimHit Aim(Vector3 eye, Vector3 dir, float radius)
+        {
+            var h = new AimHit();
+            float wall = Model.Raycast(eye, dir, 12f), best = float.PositiveInfinity;
+            foreach (var l in Lumps)
+            {
+                if (l.Gone) continue;
+                Vector3 c = l.Center - eye;
+                float along = Vector3.Dot(c, dir), off = c.LengthSquared() - along * along, r = l.HitRadius;
+                if (along <= 0 || off > r * r) continue;
+                float t = Math.Max(.05f, along - MathF.Sqrt(r * r - off));
+                if (t < best && t < wall + l.Radius * 2) { best = t; h.Lump = l; }
+            }
+            if (h.Lump != null) h.Distance = best;
+            else if (!float.IsInfinity(wall)) h.Distance = wall;
+            else return h;
+            h.Hit = true;
+            h.Point = eye + dir * h.Distance;
+            h.InReach = h.Distance <= Balance.Reach;
+            h.Tank = h.Lump == null && RoomModel.IsTank(h.Point);
+            if (h.Lump == null)
+                foreach (var s in Stains)
+                {
+                    bool found = false;
+                    s.Each(h.Point, h.Point, radius, _ => found = true);
+                    if (found) { h.Stain = s; break; }
+                }
+            return h;
+        }
+
+        /// <summary>Le joueur a relâché le clic : le prochain frottement repart d'un nouveau point.</summary>
+        public void Release() { hasLast = false; speed = 0; }
+
+        /// <summary>Un instant de travail, clic maintenu.</summary>
+        public WorkResult Work(Tool tool, ToolLevel level, AimHit h, float dt)
+        {
+            if (!h.Hit || !h.InReach || dt <= 0) { Release(); return WorkResult.Nothing; }
+            Vector3 from = hasLast && (h.Point - last).Length() < .6f ? last : h.Point;
+            float v = hasLast ? (h.Point - from).Length() / dt : 0;
+            speed += (v - speed) * Math.Min(1, dt * 8);
+            last = h.Point; hasLast = true;
+            if (!h.OnDirt) return WorkResult.Nothing;
+
+            bool right = Balance.ToolFor(h.Kind) == tool;
+            float budget = level.Power * Balance.Pace * dt * (right ? 1 : Balance.WrongToolFactor);
+            if (h.Lump != null)
+            {
+                h.Lump.Left = Math.Max(0, h.Lump.Left - budget);
+                if (h.Lump.Gone) Cleaned?.Invoke(h.Lump.Center, h.Lump.Kind);
+            }
+            else
+            {
+                budget *= Balance.StillBrushFactor + (1 - Balance.StillBrushFactor) * Math.Min(1, speed / Balance.FullScrubSpeed);
+                Scrub(from, h.Point, level.Radius, budget);
+            }
+            return right ? WorkResult.Working : WorkResult.WrongTool;
+        }
+
+        readonly List<(Stain s, int cell)> under = new List<(Stain, int)>();
+
+        void Scrub(Vector3 a, Vector3 b, float radius, float budget)
+        {
+            for (int pass = 0; pass < 3 && budget > 1e-5f; pass++)
+            {
+                under.Clear();
+                foreach (var s in Stains) s.Each(a, b, radius, i => under.Add((s, i)));
+                if (under.Count == 0) break;
+                float share = budget / under.Count;
+                foreach (var (s, i) in under) budget -= s.Remove(i, share);
+            }
+            foreach (var s in Stains)
+                if (!s.Gone && s.Left <= s.Total * Balance.StainDoneAt) { s.Finish(); Cleaned?.Invoke(b, DirtKind.Stain); }
+        }
+
+        /// <summary>À 98 %, les dernières saletés s'effacent d'un coup.</summary>
+        public void FinishAll()
+        {
+            foreach (var s in Stains) if (!s.Gone) { s.Finish(); Cleaned?.Invoke(s.Center, DirtKind.Stain); }
+            foreach (var l in Lumps) if (!l.Gone) { l.Left = 0; Cleaned?.Invoke(l.Center, l.Kind); }
+        }
+    }
+}
