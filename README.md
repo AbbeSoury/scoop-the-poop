@@ -38,7 +38,7 @@ La brosse demande de frotter. Les autres outils demandent de rester sur la salet
 | Salles, mobilier et lumière | `Assets/Scripts/Core/RoomModel.cs` |
 | Sons et musique | `Assets/Scripts/Core/SoundBank.cs` |
 | Textes et étapes du tutoriel | `Assets/Scripts/Core/Tutorial.cs` |
-| Interface | `Assets/Scripts/Game/Hud.cs` |
+| Interface, écran « Comment jouer » | `Assets/Scripts/Game/Hud.cs` |
 
 `Core` contient les règles et les formes, sans dépendre de Unity. `Game` les affiche et lit la souris et le clavier.
 

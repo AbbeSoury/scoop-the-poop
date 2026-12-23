@@ -93,11 +93,15 @@ namespace ScoopThePoop
         {
             Set(State.Title);
             bool started = career.Toilet > 0 || career.Money > 0;
-            hud.Title(started, () => { if (career.Toilet > 0) ShowShop("Content de te revoir !"); else StartToilet(); },
-                () => hud.Confirm("Effacer ta partie ?", "Ton argent et ton équipement seront perdus.", Restart, ShowTitle), Quit);
+            hud.Title(started, () => { if (career.Toilet > 0) ShowShop("Content de te revoir !"); else if (started) StartToilet(); else Welcome(); },
+                () => hud.Confirm("Effacer ta partie ?", "Ton argent et ton équipement seront perdus.", Restart, ShowTitle),
+                () => hud.HowTo("Retour", ShowTitle), Quit);
         }
 
-        void Restart() { NewCareer(); LoadToilet(); StartToilet(); }
+        /// <summary>Au début d'une partie : le principe du jeu, puis la première toilette.</summary>
+        void Welcome() { Set(State.Title); hud.HowTo("C'est parti !", StartToilet); }
+
+        void Restart() { NewCareer(); LoadToilet(); Welcome(); }
 
         void StartToilet()
         {
@@ -139,6 +143,7 @@ namespace ScoopThePoop
                 RedrawPause();
             }, () => { sound.MusicOn = !sound.MusicOn; RedrawPause(); },
                 () => { tutorial.Forget(); tutorial.Begin(Balance.Toilets[current], true); if (before == State.Flush) tutorial.RoomDone(); Set(before); },
+                () => hud.HowTo("Retour", RedrawPause),
                 () => { replay = -1; Save(); LoadToilet(); ShowTitle(); });
         }
 

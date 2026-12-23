@@ -231,25 +231,50 @@ namespace ScoopThePoop
         public void Say(string text, float seconds = 2.5f) { message.text = text; messageUntil = Time.time + seconds; }
 
         // ---------- panneaux ----------
-        public void Title(bool canContinue, Action play, Action restart, Action quit)
+        public void Title(bool canContinue, Action play, Action restart, Action howTo, Action quit)
         {
-            var b = Open("SCOOP THE POOP", 740, canContinue ? 470 : 400);
+            float shift = canContinue ? 68 : 0;
+            var b = Open("SCOOP THE POOP", 740, 466 + shift);
             Label(Row(b, 96, 130), "Tu es agent d'entretien. Cette pièce est une catastrophe.\nZQSD pour marcher, clic maintenu pour nettoyer,\nles chiffres ou la molette pour changer d'outil.\nF montre ce qui reste, Échap met en pause.", 27, TextAnchor.UpperCenter, Ink);
             Button(Plate(b, 240, 60), canContinue ? "Continuer" : "Commencer", 36, Hot, Night, play);
             if (canContinue) Button(Plate(b, 312, 56), "Nouvelle partie", 30, Dim, Ink, restart);
-            Button(Plate(b, canContinue ? 380 : 312, 56), "Quitter", 30, Dim, Ink, quit);
+            Button(Plate(b, 312 + shift, 56), "Comment jouer", 30, Dim, Ink, howTo);
+            Button(Plate(b, 380 + shift, 56), "Quitter", 30, Dim, Ink, quit);
         }
 
-        public void Pause(float sensitivity, bool music, Action resume, Action<float> sense, Action toggleMusic, Action tutorial, Action title)
+        /// <summary>Le principe du jeu en quatre cartes. Les gestes s'apprennent dans la première toilette.</summary>
+        public void HowTo(string button, Action close)
         {
-            var b = Open("PAUSE", 560, 492);
+            var b = Open("COMMENT JOUER", 1000, 624);
+            int now = Mathf.FloorToInt(Balance.PaidWhileCleaning * 100 + .5f), again = Mathf.FloorToInt(Balance.ReplayPay * 100 + .5f);
+            string[] titles = { "1. NETTOIE", "2. GAGNE TA PAIE", "3. ÉQUIPE-TOI", "4. FINIS LA TOURNÉE" };
+            string[] texts =
+            {
+                "Chaque caca a son outil : la brosse frotte les traces, la pelle ramasse les crottes, le grattoir décolle les croûtes. Le mauvais outil est très lent.",
+                $"{now} % de la paie tombe pendant que tu nettoies. Le reste arrive quand tout est propre et que tu tires la chasse.",
+                "Entre deux toilettes, la boutique vend de meilleurs outils. La barre en haut de l'écran montre ton prochain achat.",
+                $"{Balance.ToiletsPerTour} salles font une tournée, avec une prime à la fin. Puis elles reviennent plus sales. Tu peux aussi refaire une toilette à {again} % de sa paie.",
+            };
+            for (int i = 0; i < titles.Length; i++)
+            {
+                var card = Plate(b, 100 + i / 2 * 212, 200, i % 2 * .5f, (i % 2 + 1) * .5f, 14);
+                Label(card, titles[i], 34, TextAnchor.UpperCenter, Sun, 6, 6, 10);
+                Label(card, texts[i], 27, TextAnchor.UpperLeft, Ink, 20, 16, 58);
+            }
+            Button(Plate(b, 534, 64, .25f, .75f), button, 36, Hot, Night, close);
+        }
+
+        public void Pause(float sensitivity, bool music, Action resume, Action<float> sense, Action toggleMusic, Action tutorial, Action howTo, Action title)
+        {
+            var b = Open("PAUSE", 560, 564);
             Button(Plate(b, 100, 60), "Reprendre", 36, Hot, Night, resume);
             Label(Row(b, 176, 52, 0, .6f), $"Souris : {sensitivity:0.0}", 30, TextAnchor.MiddleLeft, Ink);
             Button(Plate(b, 176, 52, .6f, .8f, 8), "-", 36, Dim, Ink, () => sense(-.2f));
             Button(Plate(b, 176, 52, .8f, 1, 8), "+", 36, Dim, Ink, () => sense(.2f));
             Button(Plate(b, 244, 56), music ? "Musique : oui" : "Musique : non", 30, Dim, Ink, toggleMusic);
             Button(Plate(b, 316, 56), "Revoir le tutoriel", 30, Dim, Ink, tutorial);
-            Button(Plate(b, 388, 56), "Écran titre (toilette à refaire)", 30, Dim, Ink, title);
+            Button(Plate(b, 388, 56), "Comment jouer", 30, Dim, Ink, howTo);
+            Button(Plate(b, 460, 56), "Écran titre (toilette à refaire)", 30, Dim, Ink, title);
         }
 
         public void Confirm(string title, string text, Action yes, Action no)
